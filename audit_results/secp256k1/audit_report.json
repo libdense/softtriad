@@ -1,0 +1,139 @@
+{
+  "schema": "softtriad-audit-report-v1",
+  "timestamp_utc": "2026-12-13T18:13:03Z",
+  "target": {
+    "name": "secp256k1",
+    "repo_url": "https://github.com/bitcoin-core/secp256k1.git",
+    "commit": "813a75ea98aa",
+    "branch": "master",
+    "disclosure_url": "https://bitcoincore.org/en/security-advisories/"
+  },
+  "workspace_gitignored": true,
+  "static_audit": {
+    "files_scanned": 124,
+    "crypto_files_scanned": 29,
+    "prod_findings_total": 8,
+    "prod_findings_recorded": 8,
+    "test_findings_suppressed": 88,
+    "counts_by_rule": {
+      "SC-01": 7,
+      "SC-02": 1,
+      "SC-03": 0,
+      "SC-04": 0,
+      "SC-05": 0,
+      "SC-06": 0
+    },
+    "findings": [
+      {
+        "rule_id": "SC-02",
+        "severity": "HIGH",
+        "file": "src/hash_impl.h",
+        "line": 202,
+        "title": "Non-constant-time memcmp/bcmp on authentication tag/MAC/signature/key",
+        "snippet": "return memcmp(accum_expected, out, 32) == 0;",
+        "remediation": "Replace memcmp/bcmp on MACs, tags, signatures, or secret digests with a constant-time comparison (e.g., softcrypt_ct_eq / CRYPTO_memcmp)."
+      },
+      {
+        "rule_id": "SC-01",
+        "severity": "MEDIUM",
+        "file": "src/hash_impl.h",
+        "line": 281,
+        "title": "Plain memset(0) on potential secret buffer (dead-store elimination risk)",
+        "snippet": "memset(rkey + keylen, 0, sizeof(rkey) - keylen);",
+        "remediation": "Use volatile scrubbing (e.g., softcrypt_zeroize / explicit_bzero / OPENSSL_cleanse) so the compiler cannot optimize away secret zeroization."
+      },
+      {
+        "rule_id": "SC-01",
+        "severity": "MEDIUM",
+        "file": "src/hash_impl.h",
+        "line": 287,
+        "title": "Plain memset(0) on potential secret buffer (dead-store elimination risk)",
+        "snippet": "memset(rkey + 32, 0, 32);",
+        "remediation": "Use volatile scrubbing (e.g., softcrypt_zeroize / explicit_bzero / OPENSSL_cleanse) so the compiler cannot optimize away secret zeroization."
+      },
+      {
+        "rule_id": "SC-01",
+        "severity": "MEDIUM",
+        "file": "src/modules/extrakeys/main_impl.h",
+        "line": 209,
+        "title": "Plain memset(0) on potential secret buffer (dead-store elimination risk)",
+        "snippet": "memset(keypair, 0, sizeof(*keypair));",
+        "remediation": "Use volatile scrubbing (e.g., softcrypt_zeroize / explicit_bzero / OPENSSL_cleanse) so the compiler cannot optimize away secret zeroization."
+      },
+      {
+        "rule_id": "SC-01",
+        "severity": "MEDIUM",
+        "file": "src/modules/extrakeys/main_impl.h",
+        "line": 224,
+        "title": "Plain memset(0) on potential secret buffer (dead-store elimination risk)",
+        "snippet": "memset(seckey, 0, 32);",
+        "remediation": "Use volatile scrubbing (e.g., softcrypt_zeroize / explicit_bzero / OPENSSL_cleanse) so the compiler cannot optimize away secret zeroization."
+      },
+      {
+        "rule_id": "SC-01",
+        "severity": "MEDIUM",
+        "file": "src/modules/extrakeys/main_impl.h",
+        "line": 273,
+        "title": "Plain memset(0) on potential secret buffer (dead-store elimination risk)",
+        "snippet": "memset(keypair, 0, sizeof(*keypair));",
+        "remediation": "Use volatile scrubbing (e.g., softcrypt_zeroize / explicit_bzero / OPENSSL_cleanse) so the compiler cannot optimize away secret zeroization."
+      },
+      {
+        "rule_id": "SC-01",
+        "severity": "MEDIUM",
+        "file": "src/modules/musig/session_impl.h",
+        "line": 416,
+        "title": "Plain memset(0) on potential secret buffer (dead-store elimination risk)",
+        "snippet": "memset(secnonce, 0, sizeof(*secnonce));",
+        "remediation": "Use volatile scrubbing (e.g., softcrypt_zeroize / explicit_bzero / OPENSSL_cleanse) so the compiler cannot optimize away secret zeroization."
+      },
+      {
+        "rule_id": "SC-01",
+        "severity": "MEDIUM",
+        "file": "src/modules/musig/session_impl.h",
+        "line": 447,
+        "title": "Plain memset(0) on potential secret buffer (dead-store elimination risk)",
+        "snippet": "memset(secnonce, 0, sizeof(*secnonce));",
+        "remediation": "Use volatile scrubbing (e.g., softcrypt_zeroize / explicit_bzero / OPENSSL_cleanse) so the compiler cannot optimize away secret zeroization."
+      }
+    ]
+  },
+  "dynamic_audit": {
+    "ran": true,
+    "exit_code": 0,
+    "asan_ubsan": false,
+    "iters_requested": 5000,
+    "fuzz_metrics": {
+      "component": "softfuzz-user-v3",
+      "status": "PASS",
+      "target_name": "secp256k1_invariants",
+      "target_id": 250,
+      "threads": 2,
+      "total_resets": 5000,
+      "elapsed_us": 255335.97,
+      "resets_per_sec_total": 19582.0,
+      "resets_per_sec_per_core": 9791.0,
+      "memcmp_failures": 0,
+      "hot_disk_delta_bytes": 0,
+      "findings_count": 0,
+      "total_bits_shrunk": 0,
+      "replay_verified": 1,
+      "replay_cached_us": 0.0,
+      "first_handle_88b_hex": ""
+    },
+    "disassembly_hygiene": {
+      "ran": true,
+      "binary": "secp256k1_softfuzz_runner",
+      "has_zeroize_symbol": false,
+      "crypto_symbols_checked": 91,
+      "heap_alloc_in_crypto": [],
+      "var_time_div_in_crypto": [],
+      "clean": true
+    }
+  },
+  "receipt_signature": {
+    "scheme": "softcrypt-imp9-daat-v3",
+    "sha3_512": "07b74ebd5463e439157a37035c1911a4c9b9f9740235a45fd61d6b521163a9d862a4f6cb0017929c0b5915199c50883008b92d5347645b149ae576ee8ae9e75f",
+    "kmac256_256": "799da60efddb93080f69ccd827dc54225d9b89312b9adc28108a1e07db99367a"
+  }
+}

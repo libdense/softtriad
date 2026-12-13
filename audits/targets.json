@@ -1,0 +1,62 @@
+{
+  "schema": "softtriad-bounty-targets-v1",
+  "policy": "Strictly defensive source-level invariant fuzzing, cryptographic hygiene auditing (softcrypt IMP-9), and responsible disclosure. Cloned source lives exclusively under .gitignore'd audit_workspaces/.",
+  "targets": {
+    "secp256k1": {
+      "repo_url": "https://github.com/bitcoin-core/secp256k1.git",
+      "language": "c",
+      "disclosure_url": "https://bitcoincore.org/en/security-advisories/",
+      "harness": "audits/harnesses/secp256k1_softfuzz.c",
+      "symbol_prefixes": ["secp256k1_"],
+      "notes": "Bitcoin Core secp256k1 ECDSA/Schnorr/BIP-340 C library — builds directly with single-TU src/secp256k1.c + SoftFuzz N5 harness."
+    },
+    "bitcoin": {
+      "repo_url": "https://github.com/bitcoin/bitcoin.git",
+      "language": "cpp",
+      "disclosure_url": "https://bitcoincore.org/en/security-advisories/",
+      "harness": null,
+      "symbol_prefixes": ["sha256", "chacha", "poly1305", "secp256k1_"],
+      "notes": "Bitcoin Core consensus, script, P2P, and wallet C++ codebase."
+    },
+    "cln": {
+      "repo_url": "https://github.com/ElementsProject/lightning.git",
+      "language": "c",
+      "disclosure_url": "https://github.com/ElementsProject/lightning/security/policy",
+      "harness": null,
+      "symbol_prefixes": ["secp256k1_", "sha256", "chacha", "hkdf"],
+      "notes": "Core Lightning (CLN) C implementation — channel state, BOLT wire parsers, HSM crypto."
+    },
+    "ldk": {
+      "repo_url": "https://github.com/lightningdevkit/rust-lightning.git",
+      "language": "rust",
+      "disclosure_url": "https://lightningdevkit.org/security/",
+      "harness": null,
+      "symbol_prefixes": [],
+      "notes": "Lightning Dev Kit (Rust) — channel state machines, onion routing, BOLT12."
+    },
+    "bitvm": {
+      "repo_url": "https://github.com/BitVM/BitVM.git",
+      "language": "rust",
+      "disclosure_url": "https://github.com/BitVM/BitVM/security",
+      "harness": null,
+      "symbol_prefixes": [],
+      "notes": "BitVM / BitVM2 Tapscript verifier circuits and bridge protocols."
+    },
+    "softcrypt": {
+      "repo_url": "https://github.com/libdense/softcrypt.git",
+      "language": "c",
+      "disclosure_url": "https://github.com/libdense/softcrypt",
+      "harness": null,
+      "symbol_prefixes": ["softcrypt_"],
+      "notes": "Self-calibration target: libdense/softcrypt IMP-9 pure-softspace post-quantum crypto reference."
+    },
+    "softbtc": {
+      "repo_url": "https://github.com/libdense/softbtc.git",
+      "language": "c",
+      "disclosure_url": "https://github.com/libdense/softbtc",
+      "harness": null,
+      "symbol_prefixes": ["sv6_", "sv5_"],
+      "notes": "Self-calibration target: libdense/softbtc BIP-342/BIP-352/PSBT suite."
+    }
+  }
+}

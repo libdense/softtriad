@@ -55,7 +55,7 @@ def check_no_host_path_leaks(root: Path) -> list[str]:
         if not p.is_file():
             continue
         rel = str(p.relative_to(root))
-        if rel.startswith((".git/", "bin/", "build/", "dist/", "results/")) or rel in (
+        if rel.startswith((".git/", "bin/", "build/", "dist/", "results/", "audit_workspaces/", "targets_cache/")) or rel in (
             "verification/verify_softtriad.py",
             "verification/review_board_audit.md",
         ):

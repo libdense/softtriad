@@ -82,9 +82,12 @@ install: all
 verify: all
 	python3 verification/verify_softtriad.py
 
+audit-list:
+	./audits/run_audit.sh --list
+
 dist: clean
 	@mkdir -p dist
-	zip -q -r dist/softtriad-v3.0.zip Makefile README.md PROPOSAL.md test_binary.sh cli completions common dso-ss softfuzz softdecomp-v3 swarm verification -x "*/__pycache__/*" "*.pyc"
+	zip -q -r dist/softtriad-v3.0.zip Makefile README.md PROPOSAL.md test_binary.sh cli completions common dso-ss softfuzz softdecomp-v3 swarm verification audits audit_results/README.md -x "*/__pycache__/*" "*.pyc"
 	@echo "[OK] Packaged dist/softtriad-v3.0.zip"
 
 clean:

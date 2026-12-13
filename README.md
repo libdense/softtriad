@@ -29,6 +29,11 @@ make install PREFIX=~/.local          # optional: adds `softtriad` to ~/.local/b
 # 5. Run the 1B (10^9) 3-epoch hydrostatic swarm or continuous file watcher
 ./bin/softtriad swarm build/x86_64_o0_seeds.o --agents 1000000000 --report /tmp/swarm.html
 ./bin/softtriad watch /tmp/my_starter/fuzz_harness.c --once
+
+# 6. Run local Pure-softspace + softcrypt (IMP-9) audits on open-source repos (cloned into .gitignore'd audit_workspaces/)
+./audits/run_audit.sh --list
+./audits/run_audit.sh secp256k1 --fuzz-iters 10000
+./audits/run_audit.sh https://github.com/org/repo.git
 ```
 
 ## Hardware-Metered `v1.0` -> `v2.0` -> `v3.0` Scorecard
