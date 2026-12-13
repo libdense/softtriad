@@ -1,0 +1,11 @@
+bin/
+build/
+dist/
+results/
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.so
+*.a
+.DS_Store
