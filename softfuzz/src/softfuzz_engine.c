@@ -268,6 +268,29 @@ int sf_replay_handle88(uint32_t target_id, const StHwm1Sl2_88 *handle,
     return rc;
 }
 
+const char *sf_fault_name(SfFaultCode fault) {
+    switch (fault) {
+        case SF_FAULT_NONE:             return "NONE";
+        case SF_FAULT_INVARIANT_BROKEN: return "INVARIANT_BROKEN";
+        case SF_FAULT_BOUNDS_GUARD:     return "BOUNDS_GUARD";
+        case SF_FAULT_DIFF_MISMATCH:    return "DIFF_MISMATCH";
+        case SF_FAULT_DIV_ZERO:         return "DIV_ZERO";
+        default:                        return "UNKNOWN";
+    }
+}
+
+uint32_t sf_handle88_target_id(const StHwm1Sl2_88 *handle) {
+    if (!handle) return 0u;
+    return (uint32_t)((handle->wave_id >> 56) & 0xFFu);
+}
+
+int sf_replay_handle88_auto(const StHwm1Sl2_88 *handle, uint32_t *out_target_id,
+                            SfFaultCode *out_fault, uint32_t *out_step, double *out_replay_us) {
+    uint32_t tid = sf_handle88_target_id(handle);
+    if (out_target_id) *out_target_id = tid;
+    return sf_replay_handle88(tid, handle, out_fault, out_step, out_replay_us);
+}
+
 int sf_run_campaign(uint32_t target_id, uint64_t iterations, int threads,
                     StRcuBlackboard256 *bb, SfCampaignReport *rep) {
     memset(rep, 0, sizeof(*rep));
@@ -385,7 +408,9 @@ int sf_run_campaign(uint32_t target_id, uint64_t iterations, int threads,
                         if (orig_pop > shrunk_pop) bits_shrunk_tot += (orig_pop - shrunk_pop);
                         f->witness_state   = sw;
                         f->policy_u64      = sf_encode_policy(sa, sb);
-                        f->wave_id         = (((uint64_t)tid * 100000ull + it) << 16) | (uint64_t)fault;
+                        f->wave_id         = ((uint64_t)(target_id & 0xFFu) << 56)
+                                           | ((((uint64_t)tid * 100000ull + it) & 0xFFFFFFFFFFull) << 16)
+                                           | (uint64_t)fault;
                         uint8_t froot[32];
                         sf_compute_fault_root(&cav, sa, sb, fault, step, sw, froot);
                         uint16_t q0 = (uint16_t)((sa ^ 0x1337u) % ST_SL2_PRIME);

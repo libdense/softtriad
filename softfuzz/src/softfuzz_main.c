@@ -10,6 +10,7 @@
 
 int main(int argc, char **argv) {
     uint32_t target_id  = 0u;
+    int      target_set = 0;
     uint64_t iterations = 200000ull;
     int      threads    = 2;
     const char *replay_hex = NULL;
@@ -17,6 +18,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--target") == 0 && i + 1 < argc) {
             target_id = (uint32_t)strtoul(argv[++i], NULL, 10);
+            target_set = 1;
         } else if (strcmp(argv[i], "--iters") == 0 && i + 1 < argc) {
             iterations = (uint64_t)strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) {
@@ -32,22 +34,28 @@ int main(int argc, char **argv) {
             fprintf(stderr, "invalid 88-byte HWM1-SL2 hex string\n");
             return 2;
         }
+        uint32_t use_tid = target_set ? target_id : sf_handle88_target_id(&h);
         SfCavity cav;
-        sf_cavity_init(&cav, target_id);
+        sf_cavity_init(&cav, use_tid);
         uint64_t io0 = 0, io1 = 0;
         st_read_proc_io_write_bytes(&io0);
         SfFaultCode fault = SF_FAULT_NONE;
         uint32_t step = 0;
         double r_cached = 0.0, r_cold = 0.0;
         int rc1 = sf_replay_handle88_cached(&cav, &h, &fault, &step, &r_cached);
-        int rc2 = sf_replay_handle88(target_id, &h, &fault, &step, &r_cold);
+        int rc2 = sf_replay_handle88(use_tid, &h, &fault, &step, &r_cold);
         st_read_proc_io_write_bytes(&io1);
+        uint32_t in_a = (uint32_t)(h.policy_u64 & 0xFFFFFFFFull);
+        uint32_t in_b = (uint32_t)(h.policy_u64 >> 32);
         int ok = (rc1 == 0 && rc2 == 0);
-        printf("{\"mode\":\"replay\",\"status\":\"%s\",\"fault\":%u,\"step\":%u,"
+        printf("{\"mode\":\"replay\",\"status\":\"%s\",\"target_id\":%u,\"auto_target\":%d,"
+               "\"fault\":%u,\"fault_name\":\"%s\",\"step\":%u,\"in_a\":%u,\"in_b\":%u,"
                "\"replay_cached_us\":%.2f,\"replay_cold_us\":%.2f,"
                "\"handle_bytes\":%zu,\"hot_disk_bytes\":%llu}\n",
-               ok ? "PASS" : "FAIL", (unsigned)fault, step, r_cached, r_cold,
-               sizeof(h), (unsigned long long)((io1 >= io0) ? (io1 - io0) : 0ull));
+               ok ? "PASS" : "FAIL", use_tid, target_set ? 0 : 1,
+               (unsigned)fault, sf_fault_name(fault), step, in_a, in_b,
+               r_cached, r_cold, sizeof(h),
+               (unsigned long long)((io1 >= io0) ? (io1 - io0) : 0ull));
         return ok ? 0 : 1;
     }
 

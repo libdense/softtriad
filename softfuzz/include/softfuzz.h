@@ -94,4 +94,11 @@ int  sf_replay_handle88_cached(const SfCavity *cav, const StHwm1Sl2_88 *handle,
 int  sf_replay_handle88(uint32_t target_id, const StHwm1Sl2_88 *handle,
                         SfFaultCode *out_fault, uint32_t *out_step, double *out_replay_us);
 
+/* v3.0 Self-describing 88 B HWM1-SL2 helpers (target_id packed in wave_id bits 56..63) */
+const char *sf_fault_name(SfFaultCode fault);
+uint32_t    sf_handle88_target_id(const StHwm1Sl2_88 *handle);
+int         sf_replay_handle88_auto(const StHwm1Sl2_88 *handle, uint32_t *out_target_id,
+                                    SfFaultCode *out_fault, uint32_t *out_step,
+                                    double *out_replay_us);
+
 #endif

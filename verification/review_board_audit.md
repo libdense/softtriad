@@ -38,3 +38,22 @@
 - **Independent Verifier (`verification/verify_softtriad.py`):** **`44/44` GATES PASS** (`verifier_hot_disk_bytes == 0 B`, all C11 hot-disk deltas `== 0 B`)
 - **Clean-Room Unpack Test (`/tmp/softtriad_v2_cleanroom` from `dist/softtriad-v2.0.zip`):** Verified `make verify` **`44/44` GATES PASS** from a fresh unpack.
 - **Board Verdict:** **`PROMOTED / CERTIFIED (v2.0 10M)`** (`Reviewer-A`: PASS · `Reviewer-B`: PASS · `Reviewer-C`: PASS).
+
+---
+
+## v3.0 (`1B` Swarm · Unified UX, BYO-Code Plug-Ins & DX) — Rounds 7–9 (`PROMOTED / 64/64 PASS`)
+
+| Round / ID | Reviewer | Severity | Defect Found | Resolution Applied |
+| :---: | :---: | :---: | :--- | :--- |
+| **R7-01** | `Reviewer-A` | `MINOR` | `emit_shift_op` in `softdecomp-v3/src/x86_64_lifter.c` triggered `-Werror=format-truncation` on `expr[384]`. | Widened `expr[640]`; compiled cleanly under `-O3 -march=native -std=c11 -Wall -Wextra -Werror` (`0` warnings) and verified bit-exact (`0/843` diff errors across all 8 lifted x86-64 functions). |
+| **R7-02** | `Reviewer-B` | `MINOR` | `inspect_elf_header` classified stripped system binaries with a `.dynsym` import table (like `/usr/bin/true`) as `dynsym` instead of `stripped`, failing `G50`. | Classified `symbols = "stripped"` whenever `SHT_SYMTAB` is absent while preserving `has_dynsym` boolean metadata; `G50` PASS. |
+| **R8-01** | `Reviewer-B` | `MAJOR` | Red-team UX stress caught missing `--time` budget flag on `softtriad fuzz` and unguarded `OSError` when `-o` or `--report` pointed to an unwritable path (`/proc/cannot_write.c`). | Implemented `--time <Ns\|Nms>` duration parser and wrapped output writes in `OSError` -> actionable `[ERROR]` + `[HINT]` (`7/7` adversarial UX edge cases clean, `0` Python tracebacks). |
+| **R9-01** | `Reviewer-C` | `BLOCKER` | Cold clean-room `/tmp/softtriad_cleanroom_v3` unpack caught `16,384 B` disk write in `G38_verifier_hot_disk_0b` caused by Python writing `cli/__pycache__/softtriad_report.cpython-312.pyc` on first import. | Added `sys.dont_write_bytecode = True` before importing `softtriad_report` in `cli/softtriad`; clean-room `G38` dropped to exact **`0 B`**. |
+
+### Round 9 — Final `v3.0` (`1B` Swarm) Da'at Sign-Off
+
+- **Unresolved `BLOCKER` / `MAJOR` defects:** `0` / `0`
+- **Independent Verifier (`verification/verify_softtriad.py`):** **`64/64` GATES PASS** (`verifier_hot_disk_bytes == 0 B`, `dso-ss` `4,624` LOC / `87.7%` bloat cut, `1B` 3-epoch 8-division exact conservation, `98%` `Gemini 4 Neon` / `2%` local micro-agent topology)
+- **Clean-Room Unpack Test (`/tmp/softtriad_cleanroom_v3` from `dist/softtriad-v3.0.zip`):** Verified `make verify` **`64/64` GATES PASS**, `make install PREFIX=/tmp/st_clean_bin`, `softtriad init /tmp/st_demo`, and E2E runs on `.o`, PIE `bin/softfuzz`, and stripped `/usr/bin/true`.
+- **Board Verdict:** **`PROMOTED / CERTIFIED (v3.0 1B)`** (`Reviewer-A`: PASS · `Reviewer-B`: PASS · `Reviewer-C`: PASS).
+

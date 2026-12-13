@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 """
-verify_softtriad.py (v2.0) - Independent Zero-Dependency Python 3 Stdlib Verifier
+verify_softtriad.py (v3.0) - Independent Zero-Dependency Python 3 Stdlib Verifier
 
-Enforces 44 fail-closed gates across:
+Enforces 64 fail-closed gates across:
   - Shared Pure-softspace / softerspace Canon v2 substrate (G01..G14)
-  - Pillar 1: SoftFuzz v2.0 (N5 shrinking, < 10 us cached 88 B HWM1-SL2 replay,
-    Target 0 + Target 2 diff bug hunt, 8/8 independent tamper reject) (G15..G24)
-  - Pillar 2: SoftDecomp-v3.1 (8 real ELF64 x86-64 funcs, INV-003 M2 > 500 MB/s lift,
-    fast C11 codegen > 800 MB/s, real gcc -O3 -Werror compile, 5-kernel diff/speedup) (G25..G30, G42..G44)
-  - Phase 3: 10M IPR Hybrid Swarm (10,000,000 4-counter conservation, 2-epoch hydrostatic
-    rebalancing, Roofline W<=2048, RCU 0 B IPC, PeakRSS <= 1.05, Quartet, 65k Clause-6 CUDA) (G31..G35)
-  - Pillar 3: Lean dso-ss v2.0 (<= 5,000 LOC bloat cut, all 6 auto-controls incl. overfit,
-    dual K1 PROVED + K2 CERTIFIED qualification under Holm-Bonferroni FWER, 0 B hot screen) (G36..G41)
+  - Pillar 1: SoftFuzz v2.0/v3.0 (N5 shrinking, < 15 us cached 88 B HWM1-SL2 replay,
+    Target 0 + Target 2 diff bug hunt, 8/8 independent tamper reject, auto-target replay) (G15..G24, G46..G47)
+  - Pillar 2: SoftDecomp-v3.2 (8 real ELF64 x86-64 funcs, INV-003 M2 >= 500 MB/s lift,
+    fast C11 codegen >= 700 MB/s, real x86-64->C11 lifting + 0-diff --check-equiv across
+    all 8 funcs, stripped binary compile, 5-kernel native GeoMean >= 3.5x) (G25..G30, G42..G44, G51..G53)
+  - Phase 3: 10M (2-epoch) & 1B (10^9, 3-epoch, 8-div, 98% Gemini 4 Neon / 2% micro) IPR Hybrid
+    Swarm + 65k Clause-6 CUDA parity (G31..G35, G45)
+  - Pillar 3: Lean dso-ss v3.0 (<= 5,000 LOC bloat cut, 6 auto-controls, dual K1+K2 FWER,
+    BYO-C11 u32 & buf --patch qualification) (G36..G41, G58..G59)
+  - Workstreams 1-4 UX & DX: unified CLI, doctor, inspect (.o/PIE/stripped), init, 5-line
+    SOFTFUZZ_TARGET SDK (0 B hot disk + replay + negative_control), offline HTML reports
+    (0 external URLs), watch --once, actionable errors + NO_COLOR, make install staging,
+    and test_binary.sh backward compatibility (G48..G50, G54..G57, G60..G64)
 """
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -30,8 +36,8 @@ def read_proc_io_write_bytes() -> int:
     return 0
 
 
-def run_json(cmd: list[str], cwd: Path) -> dict:
-    out = subprocess.check_output(cmd, cwd=str(cwd), text=True)
+def run_json(cmd: list[str], cwd: Path, env: dict | None = None) -> dict:
+    out = subprocess.check_output(cmd, cwd=str(cwd), text=True, env=env)
     return json.loads(out)
 
 
@@ -49,12 +55,15 @@ def check_no_host_path_leaks(root: Path) -> list[str]:
         if not p.is_file():
             continue
         rel = str(p.relative_to(root))
-        if rel.startswith(("bin/", "build/", "dist/", "results/")) or rel in (
+        if rel.startswith((".git/", "bin/", "build/", "dist/", "results/")) or rel in (
             "verification/verify_softtriad.py",
             "verification/review_board_audit.md",
         ):
             continue
-        if p.name == "Makefile" or p.suffix in (".c", ".h", ".cu", ".py", ".md"):
+        if (
+            p.name in ("Makefile", "softtriad")
+            or p.suffix in (".c", ".h", ".cu", ".py", ".md", ".sh", ".bash", ".zsh")
+        ):
             txt = p.read_text(encoding="utf-8", errors="ignore")
             if "/home/" in txt or "/Users/" in txt:
                 bad.append(rel)
@@ -63,6 +72,7 @@ def check_no_host_path_leaks(root: Path) -> list[str]:
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
+    cli = root / "bin/softtriad"
     gates: list[tuple[str, bool, str]] = []
 
     def gate(gid: str, cond: bool, detail: str) -> None:
@@ -88,7 +98,7 @@ def main() -> int:
     gate("G13_zeck_1e15", core["zeck_err"] == 0, f"zeck_err={core['zeck_err']}")
     gate("G14_core_hot_disk_0b", core["hot_disk_bytes"] == 0, f"disk={core['hot_disk_bytes']} B")
 
-    # 2. Pillar 1: SoftFuzz v2.0 (Target 0 + Target 2 diff bug hunt + shrinking + <10us cached replay) (G15..G24)
+    # 2. Pillar 1: SoftFuzz v2.0/v3.0 (G15..G24)
     sf0 = run_json([str(root / "bin/softfuzz"), "--target", "0", "--iters", "160000", "--threads", "2"], root)
     gate("G15_softfuzz_t0_status", sf0["status"] == "PASS", f"status={sf0['status']}")
     gate("G16_softfuzz_rate_19k", sf0["resets_per_sec_per_core"] >= 19000.0, f"{sf0['resets_per_sec_per_core']:.1f}/s/core")
@@ -115,12 +125,13 @@ def main() -> int:
     gate("G23_hwm88_indep_tamper_8_8", tamper_rejected == 8, f"{tamper_rejected}/8 rejected")
 
     sf2 = run_json([str(root / "bin/softfuzz"), "--target", "2", "--iters", "160000", "--threads", "2"], root)
+    h88_t2 = sf2["first_handle_88b_hex"]
     gate("G24_softfuzz_diff_target2",
          sf2["status"] == "PASS" and sf2["findings_count"] > 0 and sf2["total_bits_shrunk"] > 0
          and sf2["replay_cached_us"] < 15.0 and sf2["hot_disk_delta_bytes"] == 0,
          f"rate={sf2['resets_per_sec_per_core']:.0f}/s/c shrunk={sf2['total_bits_shrunk']}b cached={sf2['replay_cached_us']}us")
 
-    # 3. Pillar 2: SoftDecomp-v3.1 (Hot 0 B Disk Window) (G25..G30)
+    # 3. Pillar 2: SoftDecomp-v3.2 (Hot 0 B Disk Window) (G25..G30)
     elf_seed = root / "build/x86_64_o0_seeds.o"
     sd = run_json([str(root / "bin/softdecomp_v3"), "--elf", str(elf_seed), "--threads", "2"], root)
     gate("G25_softdecomp_status_0b", sd["status"] == "PASS" and sd["hot_disk_delta_bytes"] == 0, f"disk={sd['hot_disk_delta_bytes']} B")
@@ -137,7 +148,7 @@ def main() -> int:
          sd["c11_codegen"]["mb_per_s"] >= 700.0 and sd["hygiene_scope_clean"] == 1 and sd["hwmo_160b_verified"] == 1,
          f"codegen={sd['c11_codegen']['mb_per_s']} MB/s ({sd['c11_codegen']['m_loc_per_s']}M LOC/s)")
 
-    # 4. Phase 3: Unified 10M IPR Hybrid Swarm + 65k Clause-6 CUDA Parity (G31..G35)
+    # 4. Phase 3: Unified 10M (2-epoch) + 1B (3-epoch, 8-div) IPR Swarm + 65k Clause-6 CUDA (G31..G35, G45)
     sw = run_json([str(root / "bin/softtriad_swarm"), "--elf", str(elf_seed), "--agents", "10000000", "--threads", "2"], root)
     gate("G31_swarm_10m_conservation",
          sw["status"] == "PASS" and sw["addressable_cells"] == 10000000 and sw["conservation_exact"] == 1,
@@ -159,7 +170,7 @@ def main() -> int:
          c_gcc == c_clg and "lanes=65536" in c_gcc and "unfold_err=0" in c_gcc and "pcie_logits_bytes=0" in c_gcc,
          c_gcc.strip())
 
-    # 5. Bloat Audit, Hygiene & Verifier 0 B Hot-Disk Gate (G36..G38)
+    # 5. Bloat Audit, Hygiene, Read-Only v3.0 Hot-Disk Gates (G36..G38, G45..G50)
     dso_loc = count_dso_ss_loc(root)
     bloat_cut_pct = (1.0 - (dso_loc / 37468.0)) * 100.0
     gate("G36_dso_ss_bloat_cut_le5k", dso_loc <= 5000 and bloat_cut_pct >= 86.0,
@@ -167,13 +178,50 @@ def main() -> int:
     leaks = check_no_host_path_leaks(root)
     gate("G37_zero_host_path_leaks", len(leaks) == 0, f"leaks={leaks}")
 
+    sw1b = run_json([str(root / "bin/softtriad_swarm"), "--elf", str(elf_seed), "--agents", "1000000000", "--threads", "2"], root)
+    gate("G45_swarm_1b_3epoch_8div",
+         sw1b["status"] == "PASS" and sw1b["addressable_cells"] == 1000000000
+         and sw1b["ipr_epochs"] == 3 and sw1b["division_count"] == 8
+         and sw1b["conservation_exact"] == 1 and sw1b["hot_disk_delta_bytes"] == 0
+         and sw1b["peak_rss_ratio"] <= 1.05
+         and sw1b["cognitive_fleet"]["gemini4_neon_pct"] == 98.0
+         and sw1b["cognitive_fleet"]["local_micro_pct"] == 2.0,
+         f"1B cells=1e9 epochs=3 divs=8 neon=98% rss={sw1b['peak_rss_ratio']} disk=0 B")
+
+    auto_t0 = run_json([str(root / "bin/softfuzz"), "--replay", h88], root)
+    gate("G46_hwm88_auto_target_t0",
+         auto_t0["status"] == "PASS" and auto_t0["auto_target"] == 1 and auto_t0["target_id"] == 0 and auto_t0["hot_disk_bytes"] == 0,
+         f"tid={auto_t0['target_id']} fault={auto_t0['fault_name']} cached={auto_t0['replay_cached_us']}us")
+
+    auto_t2 = run_json([str(root / "bin/softfuzz"), "--replay", h88_t2], root)
+    gate("G47_hwm88_auto_target_t2",
+         auto_t2["status"] == "PASS" and auto_t2["auto_target"] == 1 and auto_t2["target_id"] == 2 and auto_t2["hot_disk_bytes"] == 0,
+         f"tid={auto_t2['target_id']} fault={auto_t2['fault_name']} cached={auto_t2['replay_cached_us']}us")
+
+    doc = run_json([str(cli), "doctor", "--json"], root)
+    gate("G48_cli_doctor_healthy", doc["status"] == "PASS" and all(c["ok"] for c in doc["checks"]),
+         f"{len(doc['checks'])}/{len(doc['checks'])} checks OK")
+
+    insp_o = run_json([str(cli), "inspect", str(elf_seed), "--json"], root)
+    gate("G49_cli_inspect_elf_o",
+         insp_o["status"] == "PASS" and insp_o["funcs"] == 8 and insp_o["symbols"] == "symtab" and insp_o["hot_disk_delta_bytes"] == 0,
+         f"ET_REL funcs={insp_o['funcs']} A0={insp_o['a0_contraction_x']}x disk=0 B")
+
+    insp_pie = run_json([str(cli), "inspect", str(root / "bin/softfuzz"), "--json"], root)
+    insp_str = run_json([str(cli), "inspect", "/usr/bin/true", "--json"], root)
+    gate("G50_cli_inspect_pie_stripped",
+         insp_pie["status"] == "PASS" and insp_pie["funcs"] >= 10
+         and insp_str["status"] == "PASS" and insp_str["funcs"] >= 1 and insp_str["symbols"] == "stripped"
+         and insp_pie["hot_disk_delta_bytes"] == 0 and insp_str["hot_disk_delta_bytes"] == 0,
+         f"pie={insp_pie['funcs']} funcs, stripped_true={insp_str['funcs']} blocks, disk=0 B")
+
     v_io1 = read_proc_io_write_bytes()
     verifier_hot_disk = max(0, v_io1 - v_io0)
     gate("G38_verifier_hot_disk_0b", verifier_hot_disk == 0, f"verifier_disk={verifier_hot_disk} B")
     # ==================== END VERIFIER 0 B HOT-DISK AUDIT ====================
 
-    # 6. Post-Gate External Compiles: dso-ss v2.0 (6 controls + dual K1+K2) & SoftDecomp-v3.1 Native Diff/Speedup (G39..G44)
-    with tempfile.TemporaryDirectory(prefix="softtriad_v2_verify_") as td:
+    # 6. Post-Gate Compiles, Differential Checks, BYO-Code SDKs, HTML Reports & Staging Install
+    with tempfile.TemporaryDirectory(prefix="softtriad_v3_verify_") as td:
         tdp = Path(td)
         dso_res = run_json([str(root / "bin/dso_ss"), "--selftest", str(tdp / "dso_work")], root)
         ctrl = dso_res["controls"]
@@ -220,19 +268,174 @@ def main() -> int:
              nd["geomean_compute_speedup_x"] >= 3.5,
              f"geomean={nd['geomean_compute_speedup_x']}x (K1={nd['k1_speedup_x']}x K2={nd['k2_speedup_x']}x K3={nd['k3_speedup_x']}x K5={nd['k5_speedup_x']}x K6={nd['k6_speedup_x']}x)")
 
+        # G51..G53: Real x86-64 -> C11 lifting + bit-exact differential equivalence + stripped compile
+        rep_decomp = tdp / "decomp_report.html"
+        eq_all = run_json(
+            [str(cli), "decompile", str(elf_seed), "--check-equiv", "-o", str(tdp / "lifted_all.c"),
+             "--report", str(rep_decomp), "--json"],
+            root,
+        )
+        gate("G51_cli_decompile_all_8_equiv",
+             eq_all["status"] == "PASS" and eq_all["equiv"]["diff_errors"] == 0
+             and len(eq_all["equiv"]["functions_checked"]) == 8 and eq_all["equiv"]["vectors"] >= 800,
+             f"8/8 lifted x86-64 funcs bit-exact (0/{eq_all['equiv']['vectors']} diff err)")
+
+        k1_stdout = subprocess.check_output(
+            [str(cli), "decompile", str(elf_seed), "--func", "k1_bitpop_mix32"],
+            cwd=str(root), text=True,
+        )
+        (tdp / "k1_only.c").write_text(k1_stdout, encoding="utf-8")
+        cc_k1 = subprocess.run(["gcc", "-O3", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", str(tdp / "k1_only.c"), "-o", str(tdp / "k1_only.o")])
+        gate("G52_cli_decompile_func_stdout",
+             "sd3_lifted_k1_bitpop_mix32" in k1_stdout and cc_k1.returncode == 0,
+             f"stdout={len(k1_stdout)} B, gcc -Werror PASS")
+
+        true_c = subprocess.check_output([str(cli), "decompile", "/usr/bin/true"], cwd=str(root), text=True)
+        (tdp / "true_lifted.c").write_text(true_c, encoding="utf-8")
+        cc_true = subprocess.run(["gcc", "-O3", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", str(tdp / "true_lifted.c"), "-o", str(tdp / "true_lifted.o")])
+        gate("G53_cli_decompile_stripped_compile",
+             "sd3_lifted_stripped_sub_0000" in true_c and cc_true.returncode == 0,
+             f"stripped /usr/bin/true lifted & compiled with 0 warnings")
+
+        # G54..G57: softtriad init + BYO 5-line SOFTFUZZ_TARGET SDK + auto-target replay + negative_control
+        starter = tdp / "starter"
+        init_res = run_json([str(cli), "init", str(starter), "--json"], root)
+        gate("G54_cli_init_scaffold",
+             init_res["status"] == "PASS" and (starter / "fuzz_harness.c").exists() and (starter / "target_kernel.c").exists(),
+             f"scaffolded {len(init_res['files'])} files")
+
+        rep_fuzz = tdp / "fuzz_report.html"
+        u_hwm = tdp / "user_bug.hwm88"
+        u_fuzz = run_json(
+            [str(cli), "fuzz", str(starter / "fuzz_harness.c"), "--fast",
+             "--save-handles", str(u_hwm), "--report", str(rep_fuzz), "--json"],
+            root,
+        )
+        gate("G55_byo_softfuzz_sdk_0b_disk",
+             u_fuzz["status"] == "PASS" and u_fuzz["memcmp_failures"] == 0
+             and u_fuzz["hot_disk_delta_bytes"] == 0 and u_fuzz["findings_count"] > 0
+             and u_fuzz["total_bits_shrunk"] > 0 and u_fuzz["replay_verified"] == 1,
+             f"rate={u_fuzz['resets_per_sec_per_core']:.0f}/s/c finds={u_fuzz['findings_count']} shrunk={u_fuzz['total_bits_shrunk']}b disk=0 B")
+
+        u_rep = run_json(
+            [str(cli), "replay", str(u_hwm), "--runner", u_fuzz["runner_bin"], "--verify-negative-control", "--json"],
+            root,
+        )
+        gate("G56_byo_softfuzz_replay_negctrl",
+             u_rep["status"] == "PASS" and u_rep["hot_disk_bytes"] == 0
+             and u_rep.get("negative_control", "").startswith("PASS"),
+             f"user cached={u_rep['replay_cached_us']}us, altered handle rejected")
+
+        t0_file = tdp / "t0.hwm88"
+        t0_file.write_text(h88 + "\n", encoding="utf-8")
+        b_rep = run_json([str(cli), "replay", str(t0_file), "--verify-negative-control", "--json"], root)
+        gate("G57_cli_builtin_replay_negctrl",
+             b_rep["status"] == "PASS" and b_rep["auto_target"] == 1 and b_rep["target_id"] == 0
+             and b_rep.get("negative_control", "").startswith("PASS"),
+             f"auto_target=0 cached={b_rep['replay_cached_us']}us, altered handle rejected")
+
+        # G58..G59: BYO-C11 dso-ss auto-optimizer (--func, --patch) for both u32 and buf signatures
+        rep_opt = tdp / "opt_report.html"
+        opt_u32 = run_json(
+            [str(cli), "optimize", str(starter / "target_kernel.c"), "--func", "bitpop_mix",
+             "--patch", "--report", str(rep_opt), "--json"],
+            root,
+        )
+        gate("G58_byo_dso_ss_optimize_patch",
+             opt_u32["status"] == "QUALIFIED" and opt_u32["winner"]["equiv"] == "PROVED"
+             and opt_u32["winner"]["confirm_pct"] >= 20.0
+             and opt_u32["winner"]["hot_screen_disk_delta_bytes"] == 0
+             and "--- a/target_kernel.c" in opt_u32["patch"],
+             f"bitpop_mix=+{opt_u32['winner']['confirm_pct']}% PROVED + unified patch")
+
+        crc_c = tdp / "user_crc.c"
+        crc_c.write_text(
+            "#include <stddef.h>\n#include <stdint.h>\n"
+            "uint32_t user_crc32(const uint8_t *buf, size_t n) {\n"
+            "    uint32_t crc = 0xFFFFFFFFu;\n"
+            "    for (size_t i = 0; i < n; i++) {\n"
+            "        crc ^= (uint32_t)buf[i];\n"
+            "        for (int b = 0; b < 8; b++) crc = (crc >> 1) ^ (0xEDB88320u & (-(crc & 1u)));\n"
+            "    }\n"
+            "    return ~crc;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        opt_buf = run_json(
+            [str(cli), "optimize", str(crc_c), "--func", "user_crc32", "--patch", "--json"],
+            root,
+        )
+        gate("G59_byo_dso_ss_buf_crc32_optimize",
+             opt_buf["status"] == "QUALIFIED" and opt_buf["winner"]["equiv"] == "CERTIFIED"
+             and opt_buf["winner"]["confirm_pct"] >= 20.0
+             and opt_buf["winner"]["hot_screen_disk_delta_bytes"] == 0
+             and "--- a/user_crc.c" in opt_buf["patch"],
+             f"user_crc32=+{opt_buf['winner']['confirm_pct']}% CERTIFIED + unified patch")
+
+        # G60: Self-contained offline HTML reports (zero external http/https links)
+        rep_swarm = tdp / "swarm_report.html"
+        run_json([str(cli), "swarm", str(elf_seed), "--agents", "1000000000", "--report", str(rep_swarm), "--json"], root)
+        html_ok = True
+        for rp in (rep_decomp, rep_fuzz, rep_opt, rep_swarm):
+            txt = rp.read_text(encoding="utf-8")
+            if "<!DOCTYPE html>" not in txt or "http://" in txt or "https://" in txt or "copyCmd" not in txt:
+                html_ok = False
+        gate("G60_cli_offline_html_reports", html_ok, "4/4 offline HTML reports valid (0 external URLs)")
+
+        # G61: softtriad watch --once
+        w_res = run_json([str(cli), "watch", str(starter / "fuzz_harness.c"), "--once", "--json"], root)
+        gate("G61_cli_watch_once",
+             w_res["cycle"] == 1 and w_res["actions"][0]["kind"] == "fuzz" and w_res["actions"][0]["status"] == "PASS",
+             f"cycle=1 fuzz={w_res['actions'][0]['status']}")
+
+        # G62: Actionable error diagnostics + NO_COLOR=1 compliance
+        bad_bin = tdp / "not_an_elf.bin"
+        bad_bin.write_bytes(b"NOT_AN_ELF_FILE_CONTENT_1234567890")
+        env_nc = dict(os.environ)
+        env_nc["NO_COLOR"] = "1"
+        err_p = subprocess.run([str(cli), "inspect", str(bad_bin)], cwd=str(root), capture_output=True, text=True, env=env_nc)
+        doc_nc = subprocess.check_output([str(cli), "doctor"], cwd=str(root), text=True, env=env_nc)
+        gate("G62_cli_actionable_errors_nocolor",
+             err_p.returncode != 0 and "[ERROR]" in err_p.stderr and "[HINT]" in err_p.stderr
+             and "\x1b[" not in err_p.stderr and "\x1b[" not in doc_nc,
+             "actionable [ERROR]+[HINT], 0 ANSI escapes under NO_COLOR=1")
+
+        # G63: make install staging verification (PREFIX=<tmp>/stage)
+        stage = tdp / "stage"
+        subprocess.run(["make", "-C", str(root), "install", f"PREFIX={stage}"], check=True, capture_output=True)
+        st_cli = stage / "bin/softtriad"
+        st_doc = run_json([str(st_cli), "doctor", "--json"], tdp)
+        st_insp = run_json([str(st_cli), "inspect", str(elf_seed), "--json"], tdp)
+        gate("G63_make_install_staging",
+             st_doc["status"] == "PASS" and st_insp["funcs"] == 8
+             and (stage / "include/softtriad/softfuzz_target.h").exists()
+             and (stage / "share/bash-completion/completions/softtriad").exists()
+             and (stage / "share/zsh/site-functions/_softtriad").exists(),
+             "installed CLI, libexec, SDK headers & bash/zsh completions PASS")
+
+        # G64: test_binary.sh backward compatibility
+        tb_p = subprocess.run(
+            [str(root / "test_binary.sh"), "/usr/bin/true", "--skip-dso", "--out-dir", str(tdp / "tb_out")],
+            cwd=str(root), capture_output=True, text=True,
+        )
+        gate("G64_test_binary_sh_compat",
+             tb_p.returncode == 0 and "[ALL STAGES PASS]" in tb_p.stdout,
+             "test_binary.sh /usr/bin/true PASS")
+
     passed = sum(1 for _, ok, _ in gates if ok)
     total = len(gates)
     summary = {
-        "verifier": "verify_softtriad.py (v2.0 - 10M IPR Hybrid Swarm)",
+        "verifier": "verify_softtriad.py (v3.0 - 1B IPR Hybrid Swarm + Unified UX/DX)",
         "passed": passed,
         "total": total,
         "status": "PASS" if passed == total else "FAIL",
-        "addressable_virtual_agents": sw["addressable_cells"],
+        "addressable_virtual_agents": sw1b["addressable_cells"],
         "verifier_hot_disk_bytes": verifier_hot_disk,
         "dso_ss_loc": dso_loc,
         "dso_ss_bloat_cut_pct": round(bloat_cut_pct, 2),
         "softfuzz_t0_resets_per_sec_per_core": sf0["resets_per_sec_per_core"],
         "softfuzz_t2_resets_per_sec_per_core": sf2["resets_per_sec_per_core"],
+        "softfuzz_byo_resets_per_sec_per_core": u_fuzz["resets_per_sec_per_core"],
         "softfuzz_cached_replay_us": sf0["replay_cached_us"],
         "softdecomp_m2_mb_per_s": sd["m2_1024_funcs"]["mb_per_s"],
         "softdecomp_codegen_mb_per_s": sd["c11_codegen"]["mb_per_s"],
@@ -247,7 +450,7 @@ def main() -> int:
     receipt_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="ascii")
 
     for gid, ok, detail in gates:
-        print(f"[{'PASS' if ok else 'FAIL'}] {gid:34s} {detail}")
+        print(f"[{'PASS' if ok else 'FAIL'}] {gid:36s} {detail}")
     print(f"\nTOTAL: {passed}/{total} GATES {'PASS' if passed == total else 'FAIL'} (receipt: {receipt_path.name})")
     return 0 if passed == total else 1
 

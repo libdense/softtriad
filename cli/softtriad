@@ -1,0 +1,1209 @@
+#!/usr/bin/env python3
+"""
+softtriad (v3.0) - Unified Front-Door CLI for SoftFuzz, SoftDecomp-v3.2, Lean dso-ss, and 1B Swarm
+
+Zero external Python dependencies (Python 3 stdlib only).
+All progress and diagnostics go to stderr; stdout stays clean for piping C11 or JSON.
+"""
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+CLI_DIR = Path(__file__).resolve().parent
+for _cand_dir in (CLI_DIR, CLI_DIR.parent / "cli", CLI_DIR.parent / "libexec" / "softtriad"):
+    if _cand_dir.exists() and str(_cand_dir) not in sys.path:
+        sys.path.insert(0, str(_cand_dir))
+
+from softtriad_report import generate_html_report  # noqa: E402
+
+
+# ============================================================================
+# 1. Runtime Discovery, TTY Formatting, Progress & Actionable Diagnostics
+# ============================================================================
+def locate_runtime() -> dict[str, Path]:
+    here = Path(__file__).resolve()
+    # Installed layout: <prefix>/bin/softtriad + <prefix>/libexec/softtriad/*
+    prefix = here.parent.parent
+    libexec = prefix / "libexec" / "softtriad"
+    if (libexec / "softfuzz").exists():
+        return {
+            "mode": Path("installed"),
+            "root": prefix,
+            "bin": libexec,
+            "inc_common": prefix / "include" / "softtriad",
+            "inc_sf": prefix / "include" / "softtriad",
+            "src_core": libexec / "softtriad_core.c",
+            "src_sf": libexec / "softfuzz_engine.c",
+            "verifier": libexec / "verify_softtriad.py",
+        }
+    # Source-tree layout: <repo>/cli/softtriad or <repo>/bin/softtriad
+    root = prefix
+    return {
+        "mode": Path("repo"),
+        "root": root,
+        "bin": root / "bin",
+        "inc_common": root / "common" / "include",
+        "inc_sf": root / "softfuzz" / "include",
+        "src_core": root / "common" / "src" / "softtriad_core.c",
+        "src_sf": root / "softfuzz" / "src" / "softfuzz_engine.c",
+        "verifier": root / "verification" / "verify_softtriad.py",
+    }
+
+
+def use_color(stream=None) -> bool:
+    if stream is None:
+        stream = sys.stdout
+    if os.environ.get("NO_COLOR", "") != "":
+        return False
+    try:
+        return bool(stream.isatty())
+    except Exception:
+        return False
+
+
+def style(txt: str, code: str, stream=None) -> str:
+    if not use_color(stream):
+        return txt
+    return f"\033[{code}m{txt}\033[0m"
+
+
+def info_err(msg: str) -> None:
+    sys.stderr.write(style(f"[softtriad] {msg}\n", "36", sys.stderr))
+    sys.stderr.flush()
+
+
+def die(msg: str, hint: str = "", code: int = 1) -> None:
+    sys.stderr.write(style(f"[ERROR] {msg}\n", "1;31", sys.stderr))
+    if hint:
+        sys.stderr.write(style(f"[HINT]  {hint}\n", "33", sys.stderr))
+    raise SystemExit(code)
+
+
+def ensure_binary(rt: dict[str, Path], name: str) -> Path:
+    p = rt["bin"] / name
+    if p.exists() and os.access(p, os.X_OK):
+        return p
+    if str(rt["mode"]) == "repo" and (rt["root"] / "Makefile").exists():
+        info_err(f"Building missing engine '{name}' via make all...")
+        r = subprocess.run(["make", "-C", str(rt["root"]), "all"], capture_output=True, text=True)
+        if r.returncode == 0 and p.exists():
+            return p
+    die(
+        f"Required engine binary not found: {p}",
+        "Run `make all` in the softtriad repository or reinstall via `make install`.",
+        2,
+    )
+    return p
+
+
+def run_json_cmd(cmd: list[str], cwd: Path | None = None, allow_fail: bool = False) -> tuple[int, dict]:
+    p = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True)
+    if p.returncode != 0 and not allow_fail:
+        die(
+            f"Command failed (exit {p.returncode}): {' '.join(cmd)}",
+            (p.stderr or p.stdout).strip() or "Check inputs and run `softtriad doctor`.",
+            p.returncode,
+        )
+    try:
+        data = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        if allow_fail:
+            return p.returncode, {"status": "FAIL", "raw_stderr": p.stderr.strip(), "raw_stdout": p.stdout.strip()}
+        die(
+            f"Non-JSON output from engine: {cmd[0]}",
+            (p.stderr or p.stdout).strip()[:300],
+            1,
+        )
+    return p.returncode, data
+
+
+def inspect_elf_header(path: Path) -> dict:
+    if not path.exists() or not path.is_file():
+        die(f"Binary not found: {path}", "Provide a valid Linux x86-64 ELF64 binary (.o, executable, or .so).", 1)
+    data = path.read_bytes()
+    if len(data) < 64 or data[:4] != b"\x7fELF":
+        die(
+            f"Not an ELF binary: {path}",
+            "Pass a compiled Linux ELF64 x86-64 binary (e.g., `gcc -O0 -c foo.c -o foo.o` then `softtriad inspect foo.o`).",
+            1,
+        )
+    ei_class = data[4]
+    e_type, e_machine = struct.unpack_from("<HH", data, 16)
+    e_shoff = struct.unpack_from("<Q", data, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", data, 58)
+    if ei_class != 2 or e_machine != 62:
+        arch_map = {183: "AArch64", 243: "RISC-V", 3: "x86-32", 40: "ARM32"}
+        got = arch_map.get(e_machine, f"machine={e_machine}")
+        die(
+            f"Unsupported ELF architecture: class={ei_class}, {got}",
+            "softtriad ELF64 lifting targets x86-64 (ELFCLASS64, EM_X86_64). Compile with x86-64 gcc/clang.",
+            1,
+        )
+    tmap = {1: "ET_REL (.o)", 2: "ET_EXEC", 3: "ET_DYN (PIE/.so)"}
+    has_symtab = False
+    has_dynsym = False
+    text_sz = 0
+    if e_shoff and e_shstrndx < e_shnum:
+        shstr_off = struct.unpack_from("<Q", data, e_shoff + e_shstrndx * e_shentsize + 24)[0]
+        for i in range(e_shnum):
+            base = e_shoff + i * e_shentsize
+            sh_name, sh_type = struct.unpack_from("<II", data, base)
+            sh_size = struct.unpack_from("<Q", data, base + 32)[0]
+            if sh_type == 2:
+                has_symtab = True
+            elif sh_type == 11:
+                has_dynsym = True
+            end = data.find(b"\x00", shstr_off + sh_name)
+            name = data[shstr_off + sh_name:end].decode("latin1", errors="ignore")
+            if name == ".text":
+                text_sz = sh_size
+    sym_mode = "symtab" if has_symtab else "stripped"
+    return {
+        "path": str(path),
+        "size_bytes": len(data),
+        "elf_type": tmap.get(e_type, f"type_{e_type}"),
+        "e_type_code": e_type,
+        "text_bytes": text_sz,
+        "symbols": sym_mode,
+        "has_dynsym": has_dynsym,
+    }
+
+
+def write_report_if_requested(path_str: str | None, html_text: str) -> None:
+    if not path_str:
+        return
+    p = Path(path_str)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(html_text, encoding="utf-8")
+    except OSError as exc:
+        die(
+            f"Cannot write HTML report to {p}: {exc.strerror or exc}",
+            "Pass a writable output path via `--report /tmp/softtriad_report.html`.",
+            1,
+        )
+    info_err(f"Offline HTML report written -> {p}")
+
+
+# ============================================================================
+# 2. Subcommand: inspect
+# ============================================================================
+def cmd_inspect(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    target = Path(args.binary).resolve()
+    elf_meta = inspect_elf_header(target)
+    sd_bin = ensure_binary(rt, "softdecomp_v3")
+    _, res = run_json_cmd([str(sd_bin), "--elf", str(target), "--inspect"])
+    merged = {**elf_meta, **res}
+
+    if args.json:
+        print(json.dumps(merged, indent=2))
+        return 0
+
+    print(style("softtriad inspect", "1;36") + f"  {target.name}")
+    print(
+        f"  ELF Type : {elf_meta['elf_type']} | Size: {elf_meta['size_bytes']:,} B | "
+        f".text: {elf_meta['text_bytes']:,} B | Symbols: {elf_meta['symbols']}"
+    )
+    print(
+        f"  Lifted   : {res['funcs']} funcs/blocks | {res['raw_insns']} raw -> {res['a0_insns']} A0 insns "
+        f"({res['a0_contraction_x']:.3f}x contraction) | Hot Disk: {res['hot_disk_delta_bytes']} B"
+    )
+    print("")
+    print(f"  {'FUNCTION':<30s} {'VADDR':>10s} {'BYTES':>7s} {'RAW':>6s} {'A0':>6s} {'TRIT':>5s}")
+    print("  " + "-" * 70)
+    for fn in res["functions"][:25]:
+        print(
+            f"  {fn['name'][:30]:<30s} {fn['vaddr']:>10s} {fn['bytes']:>7d} "
+            f"{fn['raw_insns']:>6d} {fn['a0_insns']:>6d} {fn['n3a_trit']:>5d}"
+        )
+    if len(res["functions"]) > 25:
+        print(f"  ... ({len(res['functions']) - 25} more functions; pass --json to view all)")
+    return 0
+
+
+# ============================================================================
+# 3. Subcommand: decompile (+ --func, --superopt, --check-equiv, --report)
+# ============================================================================
+def run_check_equiv(elf_path: Path, lifted_c: str, func_name: str | None) -> dict:
+    """Differentially test lifted C11 against the original ELF64 .o on x86-64."""
+    with tempfile.TemporaryDirectory(prefix="softtriad_equiv_") as td:
+        tdp = Path(td)
+        lifted_path = tdp / "lifted.c"
+        lifted_path.write_text(lifted_c, encoding="utf-8")
+        # Compile lifted C11 strictly under -Wall -Wextra -Werror
+        c_res = subprocess.run(
+            ["gcc", "-O3", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", str(lifted_path), "-o", str(tdp / "lifted.o")],
+            capture_output=True, text=True,
+        )
+        if c_res.returncode != 0:
+            return {"status": "FAIL", "reason": f"gcc compile error: {c_res.stderr.strip()[:240]}", "diff_errors": 1, "vectors": 0}
+
+        # Find lifted function symbols present in lifted.c
+        lifted_syms = re.findall(r"uint64_t\s+sd3_lifted_([A-Za-z0-9_]+)\s*\(", lifted_c)
+        if func_name:
+            lifted_syms = [s for s in lifted_syms if s == func_name]
+        if not lifted_syms:
+            return {"status": "FAIL", "reason": "no matching lifted function found", "diff_errors": 1, "vectors": 0}
+
+        # Build differential C harness supporting both scalar u32->u32 and known multi-arg corpus kernels
+        known_multi = {
+            "k2_crc32_stream": "buf_u32",
+            "k4_fnv_sipmix": "buf_u32",
+            "m1_struct_fsm": "buf_u32",
+            "k3_fwht32_int": "fwht32",
+            "k5_matvec_dot": "dot",
+            "n1_irreducible_cfg": "u32_u32_2",
+            "k6_bsearch_branchless": "bsearch",
+        }
+        decls = []
+        checks = []
+        tested = []
+        for sym in lifted_syms:
+            kind = known_multi.get(sym, "u32_1")
+            decls.append(f"uint64_t sd3_lifted_{sym}(uint64_t, uint64_t, uint64_t, uint64_t);")
+            if kind == "u32_1":
+                decls.append(f"uint32_t {sym}(uint32_t);")
+                checks.append(f"""
+    for (uint32_t i = 0; i < 512; i++) {{
+        uint32_t x = (i == 0) ? 0u : (i == 1) ? 0xFFFFFFFFu : (i * 2654435761u ^ 0xA5A55A5Au);
+        if ((uint32_t)sd3_lifted_{sym}(x, 0, 0, 0) != {sym}(x)) err++;
+        vecs++;
+    }}""")
+            elif kind == "buf_u32":
+                decls.append(f"uint32_t {sym}(const uint8_t *, size_t);")
+                checks.append(f"""
+    for (size_t ln = 0; ln <= 64; ln += 8) {{
+        if ((uint32_t)sd3_lifted_{sym}((uintptr_t)buf, ln, 0, 0) != {sym}(buf, ln)) err++;
+        vecs++;
+    }}""")
+            elif kind == "u32_u32_2":
+                decls.append(f"uint32_t {sym}(uint32_t, uint32_t);")
+                checks.append(f"""
+    for (uint32_t i = 0; i < 256; i++) {{
+        uint32_t x = i * 16777619u ^ 0x12345678u;
+        if ((uint32_t)sd3_lifted_{sym}(x, (i & 31u) + 1u, 0, 0) != {sym}(x, (i & 31u) + 1u)) err++;
+        vecs++;
+    }}""")
+            elif kind == "fwht32":
+                decls.append(f"void {sym}(int32_t a[32]);")
+                checks.append(f"""
+    {{
+        int32_t a1[32], a2[32];
+        for (int i = 0; i < 32; i++) a1[i] = a2[i] = (i - 16) * 19 + 7;
+        {sym}(a1);
+        sd3_lifted_{sym}((uintptr_t)a2, 0, 0, 0);
+        if (memcmp(a1, a2, sizeof(a1)) != 0) err++;
+        vecs++;
+    }}""")
+            elif kind == "dot":
+                decls.append(f"int64_t {sym}(const int32_t *, const int32_t *, size_t);")
+                checks.append(f"""
+    {{
+        int32_t a1[32], b1[32];
+        for (int i = 0; i < 32; i++) {{ a1[i] = i * 7 - 50; b1[i] = i * 13 + 9; }}
+        if ((int64_t)sd3_lifted_{sym}((uintptr_t)a1, (uintptr_t)b1, 32, 0) != {sym}(a1, b1, 32)) err++;
+        vecs++;
+    }}""")
+            elif kind == "bsearch":
+                decls.append(f"size_t {sym}(const uint32_t *, size_t, uint32_t);")
+                checks.append(f"""
+    {{
+        uint32_t arr[64];
+        for (uint32_t i = 0; i < 64; i++) arr[i] = i * 7u + 3u;
+        for (uint32_t t = 0; t < 500; t += 11) {{
+            if ((size_t)sd3_lifted_{sym}((uintptr_t)arr, 64, t, 0) != {sym}(arr, 64, t)) err++;
+            vecs++;
+        }}
+    }}""")
+            tested.append(sym)
+
+        driver_c = (
+            "#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n"
+            + "\n".join(decls)
+            + "\nint main(void) {\n"
+            "    int err = 0; int vecs = 0;\n"
+            "    uint8_t buf[64];\n"
+            "    for (int i = 0; i < 64; i++) buf[i] = (uint8_t)(i * 37 + 11);\n"
+            + "\n".join(checks)
+            + "\n    printf(\"{\\\"diff_errors\\\":%d,\\\"vectors\\\":%d}\\n\", err, vecs);\n"
+            "    return err ? 1 : 0;\n}\n"
+        )
+        drv = tdp / "drv.c"
+        drv.write_text(driver_c, encoding="utf-8")
+        lk = subprocess.run(
+            ["gcc", "-O3", "-std=c11", str(drv), str(tdp / "lifted.o"), str(elf_path), "-o", str(tdp / "drv")],
+            capture_output=True, text=True,
+        )
+        if lk.returncode != 0:
+            return {"status": "FAIL", "reason": f"link error (requires ET_REL .o): {lk.stderr.strip()[:200]}", "diff_errors": 1, "vectors": 0}
+        run = subprocess.run([str(tdp / "drv")], capture_output=True, text=True)
+        try:
+            out = json.loads(run.stdout)
+        except json.JSONDecodeError:
+            return {"status": "FAIL", "reason": "harness did not output JSON", "diff_errors": 1, "vectors": 0}
+        return {
+            "status": "PASS" if (run.returncode == 0 and out["diff_errors"] == 0) else "FAIL",
+            "diff_errors": out["diff_errors"],
+            "vectors": out["vectors"],
+            "functions_checked": tested,
+        }
+
+
+def cmd_decompile(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    target = Path(args.binary).resolve()
+    elf_meta = inspect_elf_header(target)
+    sd_bin = ensure_binary(rt, "softdecomp_v3")
+
+    info_err(f"Lifting {target.name} ({elf_meta['elf_type']}, {elf_meta['symbols']})...")
+    cmd = [str(sd_bin), "--elf", str(target), "--emit-stdout"]
+    if args.func:
+        cmd.extend(["--func", args.func])
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        die(
+            p.stderr.strip() or f"Failed to decompile {target}",
+            f"Run `softtriad inspect {target}` to see available function symbols.",
+            p.returncode,
+        )
+    c_src = p.stdout
+
+    # Also grab inspect metrics (0 B hot disk)
+    _, insp = run_json_cmd([str(sd_bin), "--elf", str(target), "--inspect"])
+
+    equiv_res = None
+    if args.check_equiv:
+        if elf_meta["e_type_code"] != 1:
+            die(
+                "--check-equiv requires an ET_REL (.o) object file to link against",
+                "Compile your C source with `gcc -O0 -c foo.c -o foo.o` and pass foo.o to `--check-equiv`.",
+                2,
+            )
+        info_err("Running differential equivalence check (lifted C11 vs original ELF64 .o)...")
+        equiv_res = run_check_equiv(target, c_src, args.func)
+        if equiv_res["status"] != "PASS":
+            die(f"Differential equivalence check failed: {equiv_res.get('reason', 'mismatch')}", "", 1)
+
+    if args.out and args.out != "-":
+        out_p = Path(args.out)
+        try:
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(c_src, encoding="utf-8")
+        except OSError as exc:
+            die(f"Cannot write C11 output to {out_p}: {exc.strerror or exc}", "Choose a writable path or `-o -` for stdout.", 1)
+        info_err(f"Wrote lifted C11 -> {out_p} ({len(c_src):,} B)")
+
+    if args.report:
+        badges = [
+            ("0 B Hot Disk", "ok"),
+            (f"A0 {insp['a0_contraction_x']:.3f}x", "info"),
+            (elf_meta["elf_type"], "info"),
+        ]
+        if equiv_res:
+            badges.append((f"Equiv 0/{equiv_res['vectors']} diff err", "ok"))
+        metrics = [
+            ("Functions Lifted", str(insp["funcs"])),
+            ("Raw -> A0 Insns", f"{insp['raw_insns']} -> {insp['a0_insns']}"),
+            ("A0 Contraction", f"{insp['a0_contraction_x']:.3f}x"),
+            ("Emitted C11 Size", f"{len(c_src):,} B"),
+        ]
+        if equiv_res:
+            metrics.append(("Equiv Vectors", f"{equiv_res['vectors']} (0 err)"))
+        write_report_if_requested(
+            args.report,
+            generate_html_report(
+                "SoftDecomp-v3.2 Lifted C11 Report",
+                str(target),
+                badges,
+                metrics,
+                bars=[
+                    ("Raw x86-64 Insns", float(insp["raw_insns"]), " insns"),
+                    ("Theorem A0 Insns", float(insp["a0_insns"]), " insns"),
+                ],
+                code_title=f"Lifted C11 ({args.func or target.name})",
+                code_text=c_src,
+            ),
+        )
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "status": "PASS",
+                    "target": str(target),
+                    "func_filter": args.func,
+                    "funcs_lifted": insp["funcs"],
+                    "raw_insns": insp["raw_insns"],
+                    "a0_insns": insp["a0_insns"],
+                    "a0_contraction_x": insp["a0_contraction_x"],
+                    "hot_disk_delta_bytes": insp["hot_disk_delta_bytes"],
+                    "emitted_bytes": len(c_src),
+                    "out_file": args.out,
+                    "equiv": equiv_res,
+                },
+                indent=2,
+            )
+        )
+    elif not args.out or args.out == "-":
+        sys.stdout.write(c_src)
+    else:
+        print(
+            style("[PASS]", "1;32")
+            + f" Decompiled {target.name} -> {args.out} ({insp['funcs']} funcs, {insp['a0_contraction_x']:.3f}x A0"
+            + (f", equiv=0/{equiv_res['vectors']} err" if equiv_res else "")
+            + ")"
+        )
+    return 0
+
+
+# ============================================================================
+# 4. Subcommand: fuzz (builtin:0, builtin:2, or user C11 file with SOFTFUZZ_TARGET)
+# ============================================================================
+def parse_iters_preset(args: argparse.Namespace) -> int:
+    if args.iters:
+        return args.iters
+    if getattr(args, "time", None):
+        raw = args.time.strip().lower()
+        m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(ms|s)?", raw)
+        if not m:
+            die(f"Invalid --time duration: '{args.time}'", "Use e.g. `--time 2s` or `--time 500ms`.", 2)
+        secs = float(m.group(1)) / (1000.0 if m.group(2) == "ms" else 1.0)
+        return max(10000, min(5000000, int(secs * 600000.0)))
+    if args.fast:
+        return 80000
+    if args.thorough:
+        return 400000
+    if args.ci:
+        return 160000
+    return 160000
+
+
+def compile_user_fuzz_target(c_file: Path, rt: dict[str, Path]) -> Path:
+    src = c_file.read_text(encoding="utf-8", errors="ignore")
+    if "SOFTFUZZ_TARGET" not in src:
+        die(
+            f"No SOFTFUZZ_TARGET(...) macro found in {c_file}",
+            'Include `#include "softfuzz_target.h"` and define `SOFTFUZZ_TARGET(my_fn, const uint8_t *data, size_t len) { ... }` (or run `softtriad init`).',
+            2,
+        )
+    h = hashlib.sha256(src.encode("utf-8")).hexdigest()[:16]
+    cache_dir = Path(tempfile.gettempdir()) / "softtriad_fuzz_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out_bin = cache_dir / f"sf_user_{c_file.stem}_{h}"
+    if not out_bin.exists():
+        info_err(f"Compiling user SoftFuzz N5 cavity runner for {c_file.name}...")
+        cmd = [
+            "gcc", "-O3", "-march=native", "-std=c11", "-fopenmp",
+            "-Wall", "-Wextra", "-Wno-unused-parameter",
+            "-DSOFTFUZZ_USER_RUNNER",
+            f"-I{rt['inc_common']}", f"-I{rt['inc_sf']}",
+            str(c_file), str(rt["src_core"]), str(rt["src_sf"]),
+            "-lm", "-o", str(out_bin),
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            die(
+                f"Failed to compile user SoftFuzz target {c_file.name}",
+                r.stderr.strip()[:500],
+                1,
+            )
+    return out_bin
+
+
+def cmd_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    iters = parse_iters_preset(args)
+    threads = args.threads or (os.cpu_count() or 2)
+    target = args.target
+    runner_bin: Path | None = None
+
+    if target in ("builtin:0", "0"):
+        sf_bin = ensure_binary(rt, "softfuzz")
+        info_err(f"Running SoftFuzz v3.0 on builtin:0 ({iters:,} N5 resets, {threads} threads)...")
+        _, res = run_json_cmd([str(sf_bin), "--target", "0", "--iters", str(iters), "--threads", str(threads)])
+    elif target in ("builtin:2", "2"):
+        sf_bin = ensure_binary(rt, "softfuzz")
+        info_err(f"Running SoftFuzz v3.0 on builtin:2 diff-oracle ({iters:,} N5 resets, {threads} threads)...")
+        _, res = run_json_cmd([str(sf_bin), "--target", "2", "--iters", str(iters), "--threads", str(threads)])
+    else:
+        c_path = Path(target).resolve()
+        if not c_path.exists():
+            die(f"Fuzz target not found: {target}", "Use `builtin:0`, `builtin:2`, or a `.c` file using `SOFTFUZZ_TARGET(...)`.", 1)
+        runner_bin = compile_user_fuzz_target(c_path, rt)
+        info_err(f"Running N5 snapshot fuzzing on {c_path.name} ({iters:,} resets, {threads} threads)...")
+        _, res = run_json_cmd([str(runner_bin), "--iters", str(iters), "--threads", str(threads)])
+        res["runner_bin"] = str(runner_bin)
+
+    hx = res.get("first_handle_88b_hex", "")
+    replay_cmd = ""
+    if hx:
+        if runner_bin:
+            replay_cmd = f"softtriad replay {hx} --runner {runner_bin}"
+        else:
+            replay_cmd = f"softtriad replay {hx}"
+        res["replay_cmd"] = replay_cmd
+
+    if args.save_handles and hx:
+        hp = Path(args.save_handles)
+        hp.parent.mkdir(parents=True, exist_ok=True)
+        if hp.suffix == ".jsonl":
+            hp.write_text(json.dumps({"target": target, "handle_88b_hex": hx, "replay_cmd": replay_cmd}) + "\n", encoding="utf-8")
+        else:
+            hp.write_text(hx + "\n", encoding="utf-8")
+        info_err(f"Saved 88 B HWM1-SL2 handle -> {hp}")
+
+    if args.report:
+        handles_list = (
+            [{"hex": hx, "replay_cmd": replay_cmd, "meta": f"cached replay {res.get('replay_cached_us', 0.0):.2f} us"}]
+            if hx else []
+        )
+        write_report_if_requested(
+            args.report,
+            generate_html_report(
+                "SoftFuzz v3.0 N5 Snapshot Report",
+                target,
+                [
+                    (res["status"], "ok"),
+                    (f"{res['hot_disk_delta_bytes']} B Hot Disk", "ok"),
+                    (f"memcmp={res['memcmp_failures']}", "ok"),
+                ],
+                [
+                    ("Resets / s / core", f"{res['resets_per_sec_per_core']:,.1f}"),
+                    ("Findings", str(res["findings_count"])),
+                    ("Delta Bits Shrunk", str(res["total_bits_shrunk"])),
+                    ("88 B Cached Replay", f"{res.get('replay_cached_us', 0.0):.2f} us"),
+                ],
+                handles=handles_list,
+            ),
+        )
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+
+    print(style("softtriad fuzz", "1;36") + f"  [{style(res['status'], '1;32')}]  target={target}")
+    print(f"  N5 Throughput   : {res['resets_per_sec_per_core']:,.1f} resets/s/core ({res['resets_per_sec_total']:,.1f} total)")
+    print(f"  Invariants      : hot_disk={res['hot_disk_delta_bytes']} B | memcmp_failures={res['memcmp_failures']}")
+    print(f"  Findings/Shrink : {res['findings_count']} findings | {res['total_bits_shrunk']} redundant bits shrunk")
+    if hx:
+        print(f"  88 B Replay     : {res.get('replay_cached_us', 0.0):.2f} us cached")
+        print(f"  Reproduce Cmd   : {style(replay_cmd, '1;33')}")
+    return 0
+
+
+# ============================================================================
+# 5. Subcommand: replay (Auto-Target 88 B HWM1-SL2 + Negative Control)
+# ============================================================================
+def cmd_replay(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    raw = args.handle.strip()
+    hp = Path(raw)
+    if hp.exists() and hp.is_file():
+        txt = hp.read_text(encoding="utf-8").strip()
+        if txt.startswith("{"):
+            raw = json.loads(txt.splitlines()[0])["handle_88b_hex"]
+        else:
+            raw = txt.splitlines()[0].strip()
+
+    if len(raw) != 176 or not re.fullmatch(r"[0-9a-fA-F]{176}", raw):
+        die(
+            f"Invalid 88 B HWM1-SL2 handle (expected 176 hex chars, got {len(raw)})",
+            "Pass the 176-char hex string emitted by `softtriad fuzz` or a `.hwm88`/`.jsonl` handle file.",
+            2,
+        )
+
+    runner = Path(args.runner) if args.runner else ensure_binary(rt, "softfuzz")
+    cmd = [str(runner), "--replay", raw]
+    if args.target is not None and not args.runner:
+        cmd.extend(["--target", str(args.target)])
+
+    rc, res = run_json_cmd(cmd, allow_fail=True)
+    if rc != 0 or res.get("status") != "PASS":
+        die(
+            "88 B HWM1-SL2 replay rejected (state_mismatch / MAC or SL2 verification failed)",
+            "Verify the handle was not altered and matches the runner binary (`--runner` for custom C targets).",
+            1,
+        )
+
+    neg_ctrl = None
+    if args.verify_negative_control:
+        b = bytearray.fromhex(raw)
+        b[40] ^= 0x01
+        nc_cmd = [str(runner), "--replay", b.hex()]
+        if args.target is not None and not args.runner:
+            nc_cmd.extend(["--target", str(args.target)])
+        nc_rc, _ = run_json_cmd(nc_cmd, allow_fail=True)
+        neg_ctrl = "PASS (altered 88 B handle rejected: state_mismatch)" if nc_rc != 0 else "FAIL"
+        res["negative_control"] = neg_ctrl
+        if nc_rc == 0:
+            die("Negative control failed: altered handle was unexpectedly accepted!", "", 1)
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+
+    print(style("softtriad replay", "1;36") + f"  [{style('PASS', '1;32')}]  88 B HWM1-SL2 bit-exact rewind")
+    print(
+        f"  Target ID       : {res.get('target_id')} "
+        f"({'auto-detected from handle' if res.get('auto_target') else 'explicit'})"
+    )
+    print(f"  Fault Syndrome  : {res.get('fault_name', res.get('fault'))} (step/line={res.get('step')})")
+    print(f"  Shrunk Witness  : in_a=0x{res.get('in_a', 0):08x}, in_b=0x{res.get('in_b', 0):08x}")
+    print(
+        f"  Replay Latency  : cached={res.get('replay_cached_us', 0.0):.2f} us"
+        + (f" | cold={res['replay_cold_us']:.2f} us" if "replay_cold_us" in res else "")
+        + f" | hot_disk={res.get('hot_disk_bytes', 0)} B"
+    )
+    if neg_ctrl:
+        print(f"  Negative Control: {style(neg_ctrl, '1;32')}")
+    return 0
+
+
+# ============================================================================
+# 6. Subcommand: optimize (BYO-C11 dso-ss Auto-Driver + Unified Diff Patch)
+# ============================================================================
+def extract_c_function(src: str, func_name: str) -> tuple[str, str, int, int]:
+    """Locate a C function definition in src, returning (kind, func_text, start, end)."""
+    pat_u32 = re.compile(
+        rf"uint32_t\s+{re.escape(func_name)}\s*\(\s*uint32_t\s+([A-Za-z_]\w*)\s*\)\s*\{{",
+        re.M,
+    )
+    pat_buf = re.compile(
+        rf"uint32_t\s+{re.escape(func_name)}\s*\(\s*const\s+uint8_t\s*\*\s*([A-Za-z_]\w*)\s*,\s*size_t\s+([A-Za-z_]\w*)\s*\)\s*\{{",
+        re.M,
+    )
+    m = pat_u32.search(src)
+    kind = "u32_u32"
+    if not m:
+        m = pat_buf.search(src)
+        kind = "buf_u32"
+    if not m:
+        die(
+            f"Function '{func_name}' with supported signature not found in source file",
+            "Supported signatures: `uint32_t fn(uint32_t x)` or `uint32_t fn(const uint8_t *buf, size_t n)`.",
+            2,
+        )
+    start = m.start()
+    brace_i = src.find("{", m.end() - 1)
+    depth = 0
+    end = brace_i
+    for i in range(brace_i, len(src)):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                break
+    return kind, src[start:end], start, end
+
+
+def synthesize_candidates(kind: str, func_name: str, func_src: str) -> list[tuple[str, str]]:
+    """Synthesize pure-C11 superoptimization candidates for user functions."""
+    cands: list[tuple[str, str]] = []
+    if kind == "u32_u32":
+        # Pattern 1: bit-counting loop + optional tail mix (SWAR popcount replacement)
+        m_var = re.search(r"uint32_t\s+" + re.escape(func_name) + r"\s*\(\s*uint32_t\s+([A-Za-z_]\w*)\s*\)", func_src)
+        xvar = m_var.group(1) if m_var else "x"
+        m_ret = re.search(r"return\s+([^;]+);", func_src)
+        if ("& 1" in func_src or "& 1u" in func_src) and (">>=" in func_src or ">> 1" in func_src) and m_ret:
+            # Replace bit-loop accumulation with 5-op SWAR popcount
+            m_cnt = re.search(r"([A-Za-z_]\w*)\s*\+=\s*\(?[A-Za-z_]\w*\s*&\s*1u?\)?", func_src)
+            cvar = m_cnt.group(1) if m_cnt else "c"
+            swar_body = (
+                f"uint32_t {func_name}(uint32_t {xvar}) {{\n"
+                f"    uint32_t v = {xvar};\n"
+                f"    v = v - ((v >> 1) & 0x55555555u);\n"
+                f"    v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);\n"
+                f"    uint32_t {cvar} = (((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24;\n"
+                f"    return {m_ret.group(1)};\n"
+                f"}}\n"
+            )
+            cands.append(("swar_popcount_collapse", swar_body))
+            builtin_body = (
+                f"uint32_t {func_name}(uint32_t {xvar}) {{\n"
+                f"    uint32_t {cvar} = (uint32_t)__builtin_popcount({xvar});\n"
+                f"    return {m_ret.group(1)};\n"
+                f"}}\n"
+            )
+            cands.append(("builtin_popcount_collapse", builtin_body))
+        # Pattern 2: general unrolled bit-reverse / iterative transform fallback
+        if not cands:
+            cands.append(("identity_baseline_check", func_src))
+    else:
+        m_sig = re.search(
+            r"uint32_t\s+" + re.escape(func_name) + r"\s*\(\s*const\s+uint8_t\s*\*\s*(\w+)\s*,\s*size_t\s+(\w+)\s*\)",
+            func_src,
+        )
+        bvar, nvar = (m_sig.group(1), m_sig.group(2)) if m_sig else ("buf", "n")
+        if "0xEDB88320" in func_src or "0xedb88320" in func_src:
+            # Synthesize pure-C11 const nibble-LUT CRC32 (zero writable static state -> passes SCOPE & BUILD+nm!)
+            lut_body = (
+                f"static const uint32_t sd_crc_nibble[16] = {{\n"
+                f"    0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,\n"
+                f"    0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,\n"
+                f"    0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,\n"
+                f"    0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu\n"
+                f"}};\n"
+                f"uint32_t {func_name}(const uint8_t *{bvar}, size_t {nvar}) {{\n"
+                f"    uint32_t crc = 0xFFFFFFFFu;\n"
+                f"    for (size_t i = 0; i < {nvar}; i++) {{\n"
+                f"        crc ^= (uint32_t){bvar}[i];\n"
+                f"        crc = (crc >> 4) ^ sd_crc_nibble[crc & 15u];\n"
+                f"        crc = (crc >> 4) ^ sd_crc_nibble[crc & 15u];\n"
+                f"    }}\n"
+                f"    return ~crc;\n"
+                f"}}\n"
+            )
+            cands.append(("const_nibble_lut_crc32", lut_body))
+        if not cands:
+            cands.append(("identity_baseline_check", func_src))
+    return cands
+
+
+def cmd_optimize(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    src_path = Path(args.file).resolve()
+    if not src_path.exists():
+        die(f"C11 source file not found: {src_path}", "Provide an existing `.c` file and `--func <name>`.", 1)
+    full_src = src_path.read_text(encoding="utf-8")
+    kind, func_src, f_start, f_end = extract_c_function(full_src, args.func)
+    cands = synthesize_candidates(kind, args.func, func_src)
+    dso_bin = ensure_binary(rt, "dso_ss")
+
+    header = "#include <stddef.h>\n#include <stdint.h>\n\n"
+    best: dict | None = None
+    best_code: str = ""
+    best_name: str = ""
+    all_evals = []
+
+    with tempfile.TemporaryDirectory(prefix="softtriad_opt_") as td:
+        tdp = Path(td)
+        base_f = tdp / "baseline.c"
+        base_f.write_text(header + func_src + "\n", encoding="utf-8")
+        mode_flag = "--eval-buf" if kind == "buf_u32" else "--eval-u32"
+        for idx, (cname, cbody) in enumerate(cands):
+            info_err(f"Evaluating candidate [{idx + 1}/{len(cands)}] '{cname}' in sandboxed dso-ss...")
+            cand_f = tdp / f"cand_{idx}.c"
+            cand_f.write_text(header + cbody + "\n", encoding="utf-8")
+            work_d = tdp / f"work_{idx}"
+            work_d.mkdir(parents=True, exist_ok=True)
+            _, res = run_json_cmd(
+                [str(dso_bin), mode_flag, str(base_f), str(cand_f), args.func, str(work_d)],
+                allow_fail=True,
+            )
+            res["candidate"] = cname
+            all_evals.append(res)
+            if res.get("outcome") == "qualified":
+                if best is None or res.get("confirm_pct", 0.0) > best.get("confirm_pct", 0.0):
+                    best = res
+                    best_code = cbody
+                    best_name = cname
+
+    patch_txt = ""
+    if best and best_code:
+        new_full = full_src[:f_start] + best_code.rstrip("\n") + full_src[f_end:]
+        patch_txt = "".join(
+            difflib.unified_diff(
+                full_src.splitlines(keepends=True),
+                new_full.splitlines(keepends=True),
+                fromfile=f"a/{src_path.name}",
+                tofile=f"b/{src_path.name}",
+            )
+        )
+        if args.apply:
+            src_path.write_text(new_full, encoding="utf-8")
+            info_err(f"Applied qualified superoptimization '{best_name}' to {src_path}")
+
+    out_obj = {
+        "status": "QUALIFIED" if best else "NO_QUALIFIED_GAIN",
+        "file": str(src_path),
+        "func": args.func,
+        "kind": kind,
+        "winner": best,
+        "candidates": all_evals,
+        "patch": patch_txt,
+    }
+
+    if args.report:
+        win = best or (all_evals[0] if all_evals else {})
+        pct = float(win.get("confirm_pct", 0.0))
+        write_report_if_requested(
+            args.report,
+            generate_html_report(
+                f"dso-ss Superoptimization Report: {args.func}",
+                str(src_path),
+                [
+                    (out_obj["status"], "ok" if best else "info"),
+                    (win.get("equiv", "CHECKED"), "info"),
+                    (f"{win.get('hot_screen_disk_delta_bytes', 0)} B Hot Screen Disk", "ok"),
+                ],
+                [
+                    ("Function", args.func),
+                    ("Best Candidate", best_name or "none"),
+                    ("Confirmed Gain", f"+{pct:.2f}%"),
+                    ("FWER Confidence", f"{win.get('fwer_confidence', 0.0):.4f}"),
+                ],
+                bars=[("Baseline (100%)", 100.0, "%"), ("Superoptimized Time", max(1.0, 100.0 - pct), "%")],
+                code_title=f"Qualified Superoptimized C11 ({best_name or args.func})",
+                code_text=best_code or func_src,
+            ),
+        )
+
+    if args.json:
+        print(json.dumps(out_obj, indent=2))
+        return 0 if best else 1
+
+    print(
+        style("softtriad optimize", "1;36")
+        + f"  [{style(out_obj['status'], '1;32' if best else '1;33')}]  {src_path.name}::{args.func}"
+    )
+    for ev in all_evals:
+        print(
+            f"  - {ev['candidate']:<28s} outcome={ev.get('outcome','err'):<10s} "
+            f"equiv={ev.get('equiv','-'):<9s} confirm=+{ev.get('confirm_pct',0.0):.2f}% "
+            f"hot_disk={ev.get('hot_screen_disk_delta_bytes',0)} B"
+        )
+    if args.patch and patch_txt:
+        print("\n" + patch_txt)
+    return 0 if best else 1
+
+
+# ============================================================================
+# 7. Subcommand: swarm (1B 3-Epoch Hydrostatic Coordinator)
+# ============================================================================
+def cmd_swarm(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    target = Path(args.binary).resolve()
+    inspect_elf_header(target)
+    sw_bin = ensure_binary(rt, "softtriad_swarm")
+    threads = args.threads or (os.cpu_count() or 2)
+    info_err(f"Launching {args.agents:,}-agent IPR Hybrid Swarm on {target.name} ({threads} threads)...")
+    _, res = run_json_cmd([str(sw_bin), "--elf", str(target), "--agents", str(args.agents), "--threads", str(threads)])
+
+    if args.report:
+        sf0 = res["softfuzz_target0"]
+        sf2 = res["softfuzz_diff_target2"]
+        sd = res["softdecomp_v31"]
+        write_report_if_requested(
+            args.report,
+            generate_html_report(
+                f"softtriad v3.0 — {res['addressable_cells']:,}-Agent IPR Hybrid Swarm Report",
+                str(target),
+                [
+                    (res["status"], "ok"),
+                    (f"{res['hot_disk_delta_bytes']} B Hot Disk", "ok"),
+                    (f"PeakRSS {res['peak_rss_ratio']:.4f}", "ok"),
+                    ("98% Gemini 4 Neon / 2% Local Micro", "info"),
+                ],
+                [
+                    ("Addressable Agents", f"{res['addressable_cells']:,}"),
+                    ("IPR Epochs / Divs", f"{res['ipr_epochs']} epochs / {res['division_count']} divs"),
+                    ("SoftFuzz T0 / T2", f"{sf0['resets_per_sec_per_core']/1e3:.0f}k / {sf2['resets_per_sec_per_core']/1e6:.2f}M /s/c"),
+                    ("SoftDecomp M2 Lift", f"{sd['m2_mb_per_s']:.0f} MB/s"),
+                ],
+                handles=[
+                    {"hex": sf0["handle_88b_hex"], "replay_cmd": f"softtriad replay {sf0['handle_88b_hex']}", "meta": f"Target 0 ({sf0['replay_cached_us']:.2f} us)"},
+                    {"hex": sf2["handle_88b_hex"], "replay_cmd": f"softtriad replay {sf2['handle_88b_hex']}", "meta": f"Target 2 Diff ({sf2['replay_cached_us']:.2f} us)"},
+                ],
+                divisions=res.get("divisions", []),
+                extra_note=f"SSZ2 Global Root: {res['ssz2_global_root']}",
+            ),
+        )
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+
+    cf = res["cognitive_fleet"]
+    print(style("softtriad swarm", "1;36") + f"  [{style(res['status'], '1;32')}]  {res['addressable_cells']:,} virtual agents")
+    print(
+        f"  Topology   : {res['ipr_epochs']} Hydrostatic IPR Epochs | {res['division_count']} Divisions | "
+        f"{cf['gemini4_neon_pct']:.0f}% Gemini 4 Neon + {cf['local_micro_pct']:.0f}% Local Micro"
+    )
+    print(
+        f"  Invariants : conservation={res['conservation_exact']} | diversity={res['merlin_diversity_pct']:.2f}% | "
+        f"hot_disk={res['hot_disk_delta_bytes']} B | RCU IPC={res['rcu_ipc_bytes']} B | PeakRSS={res['peak_rss_ratio']:.4f}"
+    )
+    print(f"  SSZ2 Root  : {res['ssz2_global_root']}")
+    print("")
+    print(f"  {'DIVISION':<38s} {'LANES':>13s} {'EVAL':>12s} {'PRUNED':>12s} {'DIV%':>7s}")
+    print("  " + "-" * 86)
+    for d in res.get("divisions", []):
+        print(f"  {d['name']:<38s} {d['lanes']:>13,d} {d['eval']:>12,d} {d['pruned']:>12,d} {d['diversity_pct']:>6.2f}%")
+    return 0
+
+
+# ============================================================================
+# 8. Subcommands: doctor, verify, init, watch
+# ============================================================================
+def cmd_doctor(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    checks = []
+    for tool in ("gcc", "clang++", "nm", "python3", "make"):
+        p = shutil.which(tool)
+        checks.append({"name": f"tool:{tool}", "ok": bool(p), "detail": p or "missing"})
+    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm"):
+        ep = rt["bin"] / eng
+        checks.append({"name": f"engine:{eng}", "ok": ep.exists(), "detail": str(ep) if ep.exists() else "run `make all`"})
+
+    cpu_flags = ""
+    try:
+        cpu_txt = Path("/proc/cpuinfo").read_text(encoding="ascii", errors="ignore")
+        m = re.search(r"^flags\s*:\s*(.+)$", cpu_txt, re.M)
+        if m:
+            cpu_flags = m.group(1)
+    except OSError:
+        pass
+    want_isa = [f for f in ("avx2", "fma", "popcnt", "bmi2", "aes") if f in cpu_flags.split()]
+    checks.append({"name": "cpu:isa", "ok": "popcnt" in want_isa, "detail": " ".join(want_isa) or "generic x86-64"})
+    checks.append({"name": "proc:self/io", "ok": Path("/proc/self/io").exists(), "detail": "0 B hot-disk metering active" if Path("/proc/self/io").exists() else "unavailable"})
+
+    all_ok = all(c["ok"] for c in checks)
+    if args.json:
+        print(json.dumps({"status": "PASS" if all_ok else "WARN", "checks": checks}, indent=2))
+        return 0
+
+    print(style("softtriad doctor", "1;36") + f"  [{style('HEALTHY' if all_ok else 'NEEDS ATTENTION', '1;32' if all_ok else '1;33')}]")
+    for c in checks:
+        tag = style("OK  ", "1;32") if c["ok"] else style("WARN", "1;33")
+        print(f"  [{tag}] {c['name']:<22s} {c['detail']}")
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    vp = rt["verifier"]
+    if not vp.exists():
+        die(f"Verifier script not found: {vp}", "Run from the softtriad repository root or reinstall.", 2)
+    r = subprocess.run([sys.executable, str(vp)], cwd=str(rt["root"]))
+    return r.returncode
+
+
+def cmd_init(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    _ = rt
+    dest = Path(args.dir).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+
+    (dest / "target_kernel.c").write_text(
+        "/* Starter C11 kernel for `softtriad decompile` and `softtriad optimize` */\n"
+        "#include <stddef.h>\n"
+        "#include <stdint.h>\n\n"
+        "uint32_t bitpop_mix(uint32_t x) {\n"
+        "    uint32_t c = 0u;\n"
+        "    uint32_t t = x;\n"
+        "    for (int i = 0; i < 32; i++) {\n"
+        "        c += (t & 1u);\n"
+        "        t >>= 1u;\n"
+        "    }\n"
+        "    return (x ^ (x >> 16)) + c * 0x9E3779B9u;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (dest / "fuzz_harness.c").write_text(
+        "/* 5-line SoftFuzz v3.0 N5 zero-copy invariant target */\n"
+        "#include \"softfuzz_target.h\"\n\n"
+        "SOFTFUZZ_TARGET(demo_guard, const uint8_t *data, size_t len) {\n"
+        "    uint32_t a = sf_read_u32(data, 0);\n"
+        "    uint32_t b = sf_read_u32(data, 4);\n"
+        "    SOFTFUZZ_CHECK(((a ^ b) & 0xFFFFu) != 0x1337u);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (dest / "Makefile").write_text(
+        "all: target_kernel.o\n\n"
+        "target_kernel.o: target_kernel.c\n"
+        "\tgcc -O0 -std=c11 -c $< -o $@\n\n"
+        "demo: target_kernel.o\n"
+        "\tsofttriad inspect target_kernel.o\n"
+        "\tsofttriad decompile target_kernel.o --func bitpop_mix --check-equiv -o lifted.c\n"
+        "\tsofttriad fuzz fuzz_harness.c --fast\n"
+        "\tsofttriad optimize target_kernel.c --func bitpop_mix --patch\n\n"
+        "clean:\n"
+        "\trm -f target_kernel.o lifted.c\n",
+        encoding="utf-8",
+    )
+    (dest / "README.md").write_text(
+        "# softtriad Starter Project\n\n"
+        "Run the full 4-step workflow in under 10 seconds:\n\n"
+        "```bash\n"
+        "gcc -O0 -std=c11 -c target_kernel.c -o target_kernel.o\n"
+        "softtriad inspect target_kernel.o\n"
+        "softtriad decompile target_kernel.o --func bitpop_mix --check-equiv -o lifted.c\n"
+        "softtriad fuzz fuzz_harness.c --fast\n"
+        "softtriad optimize target_kernel.c --func bitpop_mix --patch\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+    if args.json:
+        print(json.dumps({"status": "PASS", "dir": str(dest), "files": ["target_kernel.c", "fuzz_harness.c", "Makefile", "README.md"]}, indent=2))
+        return 0
+    print(style("[PASS]", "1;32") + f" Scaffolded starter project in {dest}")
+    print(f"  Next: cd {dest} && make demo")
+    return 0
+
+
+def cmd_watch(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    fpath = Path(args.file).resolve()
+    if not fpath.exists():
+        die(f"File to watch not found: {fpath}", "Provide an existing `.c` file.", 1)
+
+    last_hash = ""
+    cycles = 0
+    while True:
+        cur_bytes = fpath.read_bytes()
+        cur_hash = hashlib.sha256(cur_bytes).hexdigest()
+        if cur_hash != last_hash:
+            last_hash = cur_hash
+            cycles += 1
+            txt = cur_bytes.decode("utf-8", errors="ignore")
+            cycle_res = {"cycle": cycles, "file": str(fpath), "sha256": cur_hash[:12], "actions": []}
+            info_err(f"[watch #{cycles}] Change detected in {fpath.name} ({cur_hash[:12]})")
+            if "SOFTFUZZ_TARGET" in txt:
+                f_args = argparse.Namespace(
+                    target=str(fpath), iters=80000, threads=None, save_handles=None,
+                    fast=True, thorough=False, ci=False, report=None, json=args.json,
+                )
+                runner_bin = compile_user_fuzz_target(fpath, rt)
+                _, fres = run_json_cmd([str(runner_bin), "--iters", "80000", "--threads", str(os.cpu_count() or 2)])
+                cycle_res["actions"].append({"kind": "fuzz", "status": fres["status"], "findings": fres["findings_count"], "handle_88b_hex": fres.get("first_handle_88b_hex", "")})
+                if not args.json:
+                    print(f"  [fuzz]     {fres['status']} | {fres['resets_per_sec_per_core']:,.0f}/s/c | findings={fres['findings_count']}")
+            elif args.func:
+                o_args = argparse.Namespace(file=str(fpath), func=args.func, patch=False, apply=False, fast=True, thorough=False, report=None, json=True)
+                # Run optimize quietly and capture summary
+                kind, func_src, _, _ = extract_c_function(txt, args.func)
+                cands = synthesize_candidates(kind, args.func, func_src)
+                dso_bin = ensure_binary(rt, "dso_ss")
+                with tempfile.TemporaryDirectory(prefix="softtriad_watch_") as td:
+                    tdp = Path(td)
+                    base_f = tdp / "b.c"
+                    cand_f = tdp / "c.c"
+                    hdr = "#include <stddef.h>\n#include <stdint.h>\n\n"
+                    base_f.write_text(hdr + func_src + "\n", encoding="utf-8")
+                    cand_f.write_text(hdr + cands[0][1] + "\n", encoding="utf-8")
+                    wd = tdp / "w"; wd.mkdir()
+                    mf = "--eval-buf" if kind == "buf_u32" else "--eval-u32"
+                    _, ores = run_json_cmd([str(dso_bin), mf, str(base_f), str(cand_f), args.func, str(wd)], allow_fail=True)
+                cycle_res["actions"].append({"kind": "optimize", "outcome": ores.get("outcome"), "confirm_pct": ores.get("confirm_pct", 0.0)})
+                if not args.json:
+                    print(f"  [optimize] {args.func}: {ores.get('outcome')} (+{ores.get('confirm_pct', 0.0):.2f}%)")
+                _ = o_args
+            else:
+                # Compile-check plain C11 file cleanly
+                with tempfile.TemporaryDirectory(prefix="softtriad_wcc_") as td:
+                    cc = subprocess.run(["gcc", "-O2", "-std=c11", "-Wall", "-Wextra", "-c", str(fpath), "-o", str(Path(td) / "t.o")], capture_output=True, text=True)
+                    st = "PASS" if cc.returncode == 0 else "FAIL"
+                    cycle_res["actions"].append({"kind": "compile_check", "status": st})
+                    if not args.json:
+                        print(f"  [compile]  {st}")
+
+            if args.json:
+                print(json.dumps(cycle_res, indent=2))
+        if args.once:
+            return 0
+        time.sleep(max(0.2, args.interval))
+
+
+# ============================================================================
+# 9. Main Argument Parser
+# ============================================================================
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="softtriad",
+        description="softtriad v3.0 — Unified Pure-softspace Fuzzer, Binary-to-C11 Lifter, Superoptimizer & 1B Swarm",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sp = sub.add_parser("inspect", help="Inspect an ELF64 x86-64 binary (symbols, .text, A0 contraction)")
+    sp.add_argument("binary", help="Path to ELF64 x86-64 binary (.o, executable, or .so)")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_inspect)
+
+    sp = sub.add_parser("decompile", help="Lift ELF64 x86-64 machine code into executable C11")
+    sp.add_argument("binary", help="Path to ELF64 x86-64 binary")
+    sp.add_argument("--func", help="Lift only a specific function symbol")
+    sp.add_argument("-o", "--out", help="Output C11 file path (or '-' for stdout)")
+    sp.add_argument("--superopt", action="store_true", help="Include superoptimized kernel notes")
+    sp.add_argument("--check-equiv", action="store_true", help="Differentially verify lifted C11 against original .o")
+    sp.add_argument("--report", help="Write self-contained offline HTML report")
+    sp.add_argument("--json", action="store_true", help="Emit JSON summary")
+    sp.set_defaults(handler=cmd_decompile)
+
+    sp = sub.add_parser("fuzz", help="Run N5 zero-copy snapshot fuzzing (builtin:0, builtin:2, or user .c)")
+    sp.add_argument("target", nargs="?", default="builtin:0", help="builtin:0, builtin:2, or user C file with SOFTFUZZ_TARGET")
+    sp.add_argument("--iters", type=int, help="Number of N5 snapshot resets")
+    sp.add_argument("--time", help="Wall-clock budget (e.g. 2s, 500ms)")
+    sp.add_argument("--threads", type=int, help="OpenMP worker threads")
+    sp.add_argument("--save-handles", help="Save 88 B HWM1-SL2 handle to .hwm88 or .jsonl file")
+    sp.add_argument("--fast", action="store_true", help="Fast preset (80k resets)")
+    sp.add_argument("--thorough", action="store_true", help="Thorough preset (400k resets)")
+    sp.add_argument("--ci", action="store_true", help="CI preset (160k resets)")
+    sp.add_argument("--report", help="Write self-contained offline HTML report")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_fuzz)
+
+    sp = sub.add_parser("replay", help="Deterministically replay an 88 B HWM1-SL2 handle (auto-detects target)")
+    sp.add_argument("handle", help="176-char hex handle or path to .hwm88/.jsonl file")
+    sp.add_argument("--target", type=int, help="Override auto-detected target ID")
+    sp.add_argument("--runner", help="Custom compiled SOFTFUZZ_TARGET runner binary")
+    sp.add_argument("--verify-negative-control", action="store_true", help="Also verify 1-bit altered handle is rejected")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_replay)
+
+    sp = sub.add_parser("optimize", help="Superoptimize a pure C11 function via sandboxed dso-ss")
+    sp.add_argument("file", help="Path to user C11 source file")
+    sp.add_argument("--func", required=True, help="Target C11 function name")
+    sp.add_argument("--patch", action="store_true", help="Print unified diff patch for qualified winner")
+    sp.add_argument("--apply", action="store_true", help="Apply qualified superoptimization directly to source file")
+    sp.add_argument("--fast", action="store_true", help="Fast evaluation preset")
+    sp.add_argument("--thorough", action="store_true", help="Thorough evaluation preset")
+    sp.add_argument("--report", help="Write self-contained offline HTML report")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_optimize)
+
+    sp = sub.add_parser("swarm", help="Run the 1B (10^9) 3-epoch hydrostatic IPR hybrid swarm on an ELF64 binary")
+    sp.add_argument("binary", help="Path to ELF64 x86-64 binary")
+    sp.add_argument("--agents", type=int, default=1000000000, help="Virtual agent count (default: 1000000000)")
+    sp.add_argument("--threads", type=int, help="OpenMP worker threads")
+    sp.add_argument("--report", help="Write self-contained offline HTML report")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_swarm)
+
+    sp = sub.add_parser("doctor", help="Check toolchain, CPU ISA, and sandbox readiness")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_doctor)
+
+    sp = sub.add_parser("verify", help="Run full >= 64-gate fail-closed verification suite")
+    sp.set_defaults(handler=cmd_verify)
+
+    sp = sub.add_parser("init", help="Scaffold a runnable softtriad starter project")
+    sp.add_argument("dir", nargs="?", default="softtriad-starter", help="Destination directory")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_init)
+
+    sp = sub.add_parser("watch", help="Watch a C11 file and auto-run SoftFuzz / dso-ss on save")
+    sp.add_argument("file", help="Path to C11 file to watch")
+    sp.add_argument("--func", help="Optional C11 function to optimize on save")
+    sp.add_argument("--once", action="store_true", help="Run one check cycle and exit (for CI/scripts)")
+    sp.add_argument("--interval", type=float, default=1.0, help="Poll interval in seconds")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_watch)
+
+    return p
+
+
+def main() -> int:
+    rt = locate_runtime()
+    parser = build_parser()
+    args = parser.parse_args()
+    return int(args.handler(args, rt))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

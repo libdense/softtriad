@@ -17,6 +17,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define SD3_MAX_FUNCS   128u
 
@@ -80,6 +81,10 @@ typedef struct {
 
 /* Parse and lift a real ELF64 x86-64 object file (.o) in Pure-softspace */
 int sd3_lift_elf64_x86_64(const char *elf_path, Sd3Report *rep);
+
+/* Emit executable x86-64 -> C11 lifted functions for an ELF64 binary (optional func_filter) */
+int sd3_emit_elf64_target_c11(const char *elf_path, const char *func_filter,
+                              const Sd3Report *rep, FILE *out);
 
 /* Run full multi-ISA benchmark (ELF64 x86-64 + RV32IM + RV64I + 1,024-func M2 + N2 + SWAR + MCT21 + C11 emit) */
 int sd3_run_pipeline(const char *elf_path, int threads, const char *emit_dir, Sd3Report *rep);

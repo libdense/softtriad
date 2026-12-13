@@ -29,6 +29,7 @@
 #define ST_N5_FRAME_CAP          1024u           /* 1024 x 20 B = 20 KiB <= 34 KiB L2 arena */
 #define ST_VIRTUAL_1M_AGENTS     1000000ull
 #define ST_VIRTUAL_10M_AGENTS    10000000ull
+#define ST_VIRTUAL_1B_AGENTS     1000000000ull
 #define ST_FRAC_VIRTUAL_SPACE    1000000000000000ull /* 10^15 B Zeckendorf virtual space */
 #define ST_MAGIC_DAAT            0xDA02u
 #define ST_MAGIC_HWM1            0x314D5748u     /* "HWM1" LE */
