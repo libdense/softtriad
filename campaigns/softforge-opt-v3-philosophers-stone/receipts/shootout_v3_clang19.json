@@ -1,0 +1,27 @@
+{
+  "all_match": true,
+  "hwm1_ok": true,
+  "check_only": false,
+  "grand_parity_xor": "0x93fe0300ae3e460f",
+  "peak_rss_kib": 42428,
+  "mlkem768_keygen_ops_s": 26781.6,
+  "mlkem768_encaps_ops_s": 25598.7,
+  "mlkem768_decaps_ops_s": 23620.7,
+  "mldsa65_ntt_decompose_ops_s": 1112839.1,
+  "dudect_mlkem768_decaps_abs_t": 0.792,
+  "dudect_mldsa65_core_abs_t": 1.176,
+  "dudect_nc_leaky_decaps_abs_t": 485.157,
+  "dudect_nc_caught": true,
+  "pareto_deep_kernels": [
+    {"name": "pa00_orn", "ref_ns": 7.2357, "syn_ns": 1.5586, "speedup_x": 4.643},
+    {"name": "pa01_eon", "ref_ns": 2.3857, "syn_ns": 1.7812, "speedup_x": 1.339},
+    {"name": "pa02_add_lsl1", "ref_ns": 2.4656, "syn_ns": 2.4629, "speedup_x": 1.001},
+    {"name": "pa03_sub_lsl1", "ref_ns": 2.4856, "syn_ns": 3.0361, "speedup_x": 0.819},
+    {"name": "pa04_ch", "ref_ns": 8.1506, "syn_ns": 1.3618, "speedup_x": 5.985},
+    {"name": "pa05_maj", "ref_ns": 9.0445, "syn_ns": 2.6841, "speedup_x": 3.370},
+    {"name": "pa06_chi", "ref_ns": 3.0425, "syn_ns": 2.4829, "speedup_x": 1.225},
+    {"name": "d08_morton16", "ref_ns": 7.7324, "syn_ns": 3.4786, "speedup_x": 2.223},
+    {"name": "d04_dual_delim", "ref_ns": 3.1522, "syn_ns": 2.4628, "speedup_x": 1.280}
+  ],
+  "sink": 207
+}
