@@ -1,23 +1,30 @@
-# softtriad v3.0 — Unified IPR Hybrid 1B Swarm Monorepo (SoftFuzz + SoftDecomp-v3.2 + Lean dso-ss)
+# softtriad v4.0 - Unified Pure-Softspace Verification, Fuzzing, Decompilation & Superoptimization Suite
 #
 # Targets:
-#   make all        Build all C11/OpenMP engines, unified bin/softtriad CLI, Clause-6 CUDA parity & ELF64 seed
+#   make all        Build all C11/OpenMP engines (v3 + v4 coproc + ct-audit), unified CLI & CUDA CPU parity
+#   make cuda       Build portable sm_75 + sm_86 CUDA Graph engine (0 LDGSTS, 0 FMA, 0 B stack/spills)
+#   make wasm       Build zero-import freestanding wasm32 core (bin/softtriad_core.wasm)
+#   make lean       Verify pure-kernel Lean 4.37.1 proof spine (-DwarningAsError=true)
 #   make install    Install unified softtriad CLI, engines, SDK headers & shell completions to $(PREFIX)
-#   make verify     Run full >= 64-gate zero-dependency Python 3 stdlib verifier (0 B hot disk)
-#   make dist       Build clean-room standalone zip archive (dist/softtriad-v3.0.zip)
+#   make verify     Run full 74-gate zero-dependency Python 3 verifier (0 B hot disk)
+#   make dist       Build clean-room standalone zip archive (dist/softtriad-v4.0.zip)
 #   make clean      Remove build/ and bin/ artifacts
 
 CC      ?= gcc
+CLANG   ?= clang
 CLANGXX ?= clang++
+NVCC    ?= nvcc
+LEAN    ?= $(shell which lean 2>/dev/null || echo $(HOME)/.elan/bin/lean)
 PREFIX  ?= $(HOME)/.local
-CFLAGS  := -O3 -march=native -std=c11 -fopenmp -Wall -Wextra -Werror
+CFLAGS  := -O3 -march=native -std=c11 -ffp-contract=off -fopenmp -Wall -Wextra -Werror
 LDFLAGS := -lm -pthread
 
-INC_COMMON := -Icommon/include
-INC_DSO    := -Idso-ss/include -Idso-ss/third_party/cjson
-INC_SF     := -Isoftfuzz/include
-INC_SD     := -Isoftdecomp-v3/include
-INC_SW     := -Iswarm/include
+INC_COMMON  := -Icommon/include
+INC_DSO     := -Idso-ss/include -Idso-ss/third_party/cjson
+INC_SF      := -Isoftfuzz/include
+INC_SD      := -Isoftdecomp-v3/include
+INC_SW      := -Iswarm/include
+INC_ATHANOR := -Icampaigns/softforge-opt-v4-athanor/include -Icampaigns/softforge-opt-v4-athanor/capsules
 
 DSO_CORE_SRC := \
 	dso-ss/src/dso_common.c \
@@ -28,9 +35,9 @@ DSO_CORE_SRC := \
 	dso-ss/src/dso_verdict.c \
 	dso-ss/src/dso_ss_core.c
 
-.PHONY: all install verify cuda-parity dist clean
+.PHONY: all cuda wasm lean install verify cuda-parity audit-list dist clean
 
-all: bin/dso_ss bin/softfuzz bin/softdecomp_v3 bin/softtriad_swarm bin/softtriad build/x86_64_o0_seeds.o cuda-parity
+all: bin/dso_ss bin/softfuzz bin/softdecomp_v3 bin/softtriad_swarm bin/softtriad_v4 bin/softtriad_ct_audit bin/softtriad build/x86_64_o0_seeds.o cuda-parity
 
 build/obj/cJSON.o: dso-ss/third_party/cjson/cJSON.c dso-ss/third_party/cjson/cJSON.h
 	@mkdir -p build/obj
@@ -56,6 +63,14 @@ bin/softtriad_swarm: common/src/softtriad_core.c softfuzz/src/softfuzz_engine.c 
 	@mkdir -p bin
 	$(CC) $(CFLAGS) $(INC_COMMON) $(INC_SF) $(INC_SD) $(INC_SW) $^ -lm -o $@
 
+bin/softtriad_v4: common/src/softtriad_v4_coproc.c common/src/softtriad_core.c
+	@mkdir -p bin
+	$(CC) -O3 -march=native -std=c11 -ffp-contract=off -Wall -Wextra -Werror $(INC_COMMON) -DSOFTTRIAD_V4_MAIN $^ -lm -o $@
+
+bin/softtriad_ct_audit: campaigns/softforge-opt-v4-athanor/bench/bench_v4_athanor.c campaigns/softforge-opt-v4-athanor/capsules/sf4_pqc_simd_port.c
+	@mkdir -p bin
+	$(CC) -O3 -march=native -std=c11 -ffp-contract=off -Wall -Wextra $(INC_ATHANOR) $^ -lm -o $@
+
 bin/softtriad: cli/softtriad cli/softtriad_report.py
 	@mkdir -p bin
 	cp cli/softtriad $@
@@ -63,32 +78,48 @@ bin/softtriad: cli/softtriad cli/softtriad_report.py
 
 cuda-parity: softfuzz/cuda/softfuzz_sm86.cu
 	@mkdir -p bin
-	$(CC) -O3 -march=native -std=c11 -Wall -Wextra -Werror -DSOFTFUZZ_CPU_EMULATE_TEST -x c $< -o bin/sf_cuda_gcc
-	$(CLANGXX) -O3 -march=native -std=c++17 -Wall -Wextra -Werror -DSOFTFUZZ_CPU_EMULATE_TEST -x c++ $< -o bin/sf_cuda_clang
-	@out1=$$(./bin/sf_cuda_gcc); out2=$$(./bin/sf_cuda_clang); test "$$out1" = "$$out2" && echo "[PASS] Clause-6 CUDA gcc vs clang++ 0 B diff parity: $$out1"
+	$(CC) -O3 -march=native -std=c11 -ffp-contract=off -Wall -Wextra -Werror -DSOFTFUZZ_CPU_EMULATE_TEST -x c $(INC_COMMON) $< -o bin/sf_cuda_gcc
+	$(CLANGXX) -O3 -march=native -std=c++17 -ffp-contract=off -Wall -Wextra -Werror -DSOFTFUZZ_CPU_EMULATE_TEST -x c++ $(INC_COMMON) $< -o bin/sf_cuda_clang
+	@d1=$$(./bin/sf_cuda_gcc | sed -n 's/.*digest=\(0x[0-9a-f]*\).*/\1/p'); \
+	 d2=$$(./bin/sf_cuda_clang | sed -n 's/.*digest=\(0x[0-9a-f]*\).*/\1/p'); \
+	 test -n "$$d1" && test "$$d1" = "$$d2" && echo "[PASS] Clause-6 CUDA gcc vs clang++ bit-exact digest parity: $$d1"
+
+cuda: softfuzz/cuda/softfuzz_sm86.cu
+	@mkdir -p bin
+	$(NVCC) -ccbin clang-14 -O3 -gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 --fmad=false --ptxas-options=-v $(INC_COMMON) $< -o bin/softfuzz_cuda_sm75_sm86
+
+wasm: wasm/softtriad_core_wasm.c
+	@mkdir -p bin
+	$(CLANG) --target=wasm32 -nostdlib -O3 -ffp-contract=off -Wall -Wextra -Werror $(INC_COMMON) -Wl,--no-entry -Wl,--export-all $< -o bin/softtriad_core.wasm
+	@echo "[OK] Built zero-import wasm32 core: bin/softtriad_core.wasm ($$(wc -c < bin/softtriad_core.wasm) bytes)"
+
+lean: lean/SoftTriadV4Proofs.lean
+	$(LEAN) -DwarningAsError=true lean/SoftTriadV4Proofs.lean
+	$(LEAN) -DwarningAsError=true campaigns/softforge-opt-v4-athanor/lean/SoftForgeV4PureProofs.lean
+	@echo "[PASS] Pure-kernel Lean 4.37.1 proof spine verified (0 sorry, 0 custom axioms)"
 
 install: all
 	@mkdir -p "$(PREFIX)/bin" "$(PREFIX)/libexec/softtriad" "$(PREFIX)/include/softtriad" \
 	          "$(PREFIX)/share/bash-completion/completions" "$(PREFIX)/share/zsh/site-functions"
 	install -m 755 cli/softtriad "$(PREFIX)/bin/softtriad"
 	install -m 644 cli/softtriad_report.py "$(PREFIX)/libexec/softtriad/softtriad_report.py"
-	install -m 755 bin/dso_ss bin/softfuzz bin/softdecomp_v3 bin/softtriad_swarm "$(PREFIX)/libexec/softtriad/"
+	install -m 755 bin/dso_ss bin/softfuzz bin/softdecomp_v3 bin/softtriad_swarm bin/softtriad_v4 bin/softtriad_ct_audit "$(PREFIX)/libexec/softtriad/"
 	install -m 644 common/src/softtriad_core.c softfuzz/src/softfuzz_engine.c "$(PREFIX)/libexec/softtriad/"
-	install -m 644 common/include/softtriad_core.h softfuzz/include/softfuzz.h softfuzz/include/softfuzz_target.h "$(PREFIX)/include/softtriad/"
+	install -m 644 common/include/*.h softfuzz/include/softfuzz.h softfuzz/include/softfuzz_target.h "$(PREFIX)/include/softtriad/"
 	install -m 644 completions/softtriad.bash "$(PREFIX)/share/bash-completion/completions/softtriad"
 	install -m 644 completions/softtriad.zsh "$(PREFIX)/share/zsh/site-functions/_softtriad"
-	@echo "[OK] Installed softtriad v3.0 to $(PREFIX)"
+	@echo "[OK] Installed softtriad v4.0 to $(PREFIX)"
 
 verify: all
-	python3 verification/verify_softtriad.py
+	python3 -B -O verification/verify_softtriad.py
 
 audit-list:
 	./audits/run_audit.sh --list
 
 dist: clean
 	@mkdir -p dist
-	zip -q -r dist/softtriad-v3.0.zip Makefile README.md PROPOSAL.md test_binary.sh cli completions common dso-ss softfuzz softdecomp-v3 swarm verification audits audit_results/README.md -x "*/__pycache__/*" "*.pyc"
-	@echo "[OK] Packaged dist/softtriad-v3.0.zip"
+	zip -q -r dist/softtriad-v4.0.zip Makefile README.md PROPOSAL.md DAAT_SOFTTRIAD_V4_RECEIPT.md test_binary.sh assets cli completions common dso-ss softfuzz softdecomp-v3 swarm wasm lean verification audits audit_results/README.md -x "*/__pycache__/*" "*.pyc"
+	@echo "[OK] Packaged dist/softtriad-v4.0.zip"
 
 clean:
 	rm -rf bin build results/emitted_c11 results/verify_receipt.json

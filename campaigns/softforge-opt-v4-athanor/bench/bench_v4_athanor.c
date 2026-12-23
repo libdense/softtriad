@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /*
  * SoftForge-Opt v4 ("Athanor") — Cross-ISA Benchmark, NIST FIPS 203/204 KAT
  * & Full-Decaps Dudect Constant-Time Verifier (x86_64 AVX2 / ARM64 NEON / Scalar)
@@ -35,19 +36,21 @@ static inline uint64_t sf4_read_cycles(void) {
 #endif
 }
 
-/* Minimal SHA3-256 wrapper exposed via local Keccak for KAT digest output */
-static const uint64_t B_RC[24] = {
-    0x0000000000000001ULL, 0x0000000000008082ULL, 0x800000000000808aULL,
-    0x8000000080008000ULL, 0x000000000000808bULL, 0x0000000080000001ULL,
-    0x8000000080008081ULL, 0x8000000000008009ULL, 0x000000000000008aULL,
-    0x0000000000000088ULL, 0x0000000080008009ULL, 0x000000008000000aULL,
-    0x000000008000808bULL, 0x800000000000008bULL, 0x8000000000008089ULL,
-    0x8000000000008003ULL, 0x8000000000008002ULL, 0x8000000000000080ULL,
-    0x000000000000800aULL, 0x800000008000000aULL, 0x8000000080008081ULL,
-    0x8000000000008080ULL, 0x0000000080000001ULL, 0x8000000080008008ULL
-};
-static const uint32_t B_RHO[24] = { 1,3,6,10,15,21,28,36,45,55,2,14,27,41,56,8,25,43,62,18,39,61,20,44 };
-static const uint32_t B_PI[24]  = { 10,7,11,17,18,3,5,16,8,21,24,4,15,23,19,13,12,2,20,14,22,9,6,1 };
+/* Minimal zero-LUT SHA3-256 wrapper exposed via algebraic Keccak LFSR for KAT digest output */
+static inline uint64_t b_keccak_rc(uint32_t rnd) {
+    uint8_t lfsr = 0x01u;
+    uint64_t rc = 0ULL;
+    for (uint32_t r = 0u; r <= rnd; ++r) {
+        rc = 0ULL;
+        for (uint32_t j = 0u; j < 7u; ++j) {
+            uint8_t bit = (uint8_t)(lfsr & 1u);
+            uint8_t hi = (uint8_t)(lfsr & 0x80u);
+            lfsr = (uint8_t)((lfsr << 1) ^ (hi ? 0x71u : 0u));
+            if (bit) rc |= (1ULL << ((1u << j) - 1u));
+        }
+    }
+    return rc;
+}
 
 static void b_sha3_256(uint8_t out[32], const uint8_t *in, size_t len) {
     uint64_t st[25]; memset(st, 0, sizeof(st));
@@ -70,18 +73,22 @@ static void b_sha3_256(uint8_t out[32], const uint8_t *in, size_t len) {
                 uint64_t t = bc[(k+4)%5] ^ ((x << 1) | (x >> 63));
                 for (int j = 0; j < 25; j += 5) st[j+k] ^= t;
             }
+            uint32_t px = 1u, py = 0u;
             uint64_t t = st[1];
-            for (int k = 0; k < 24; ++k) {
-                uint32_t j = B_PI[k]; bc[0] = st[j];
-                uint32_t sh = B_RHO[k];
+            for (uint32_t k = 0u; k < 24u; ++k) {
+                uint32_t sh = (((k + 1u) * (k + 2u)) / 2u) & 63u;
+                uint32_t nx = py, ny = (2u * px + 3u * py) % 5u;
+                uint32_t j = ny * 5u + nx;
+                bc[0] = st[j];
                 st[j] = (t << sh) | (t >> (64u - sh));
                 t = bc[0];
+                px = nx; py = ny;
             }
             for (int j = 0; j < 25; j += 5) {
                 for (int k = 0; k < 5; ++k) bc[k] = st[j+k];
                 for (int k = 0; k < 5; ++k) st[j+k] ^= (~bc[(k+1)%5]) & bc[(k+2)%5];
             }
-            st[0] ^= B_RC[r];
+            st[0] ^= b_keccak_rc((uint32_t)r);
         }
         memset(buf, 0, sizeof(buf));
         pos = 0u;

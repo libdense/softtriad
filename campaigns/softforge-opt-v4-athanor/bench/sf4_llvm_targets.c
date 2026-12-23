@@ -9,6 +9,7 @@
  * SoftForgeApplyPass (zero hardcoded pattern matchers!).
  */
 
+#define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 
 #define SF4_NOINLINE __attribute__((noinline))

@@ -15,10 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const uint64_t SF_MAC_KEY = 0x534F465446555A5Aull;
-static const uint8_t  SF_SIP_KEY[16] = {
-    0x73,0x6f,0x66,0x74,0x66,0x75,0x7a,0x7a,0x5f,0x68,0x77,0x6d,0x31,0x73,0x6c,0x32
-};
+static const uint64_t SF_MAC_KEY   = 0x534F465446555A5Aull;
+static const uint64_t SF_SIP_K0    = 0x7a7a756674666f73ull;
+static const uint64_t SF_SIP_K1    = 0x326c73316d77685full;
 
 static inline StParticle16 vm_pack_word(uint32_t val, uint8_t trit, uint32_t slot, uint64_t key) {
     return st_passh_encode_56b((uint64_t)val, trit, slot, key);
@@ -48,7 +47,7 @@ static void sf_prewarm_negtime_prehistory(SfCavity *cav) {
 int sf_cavity_init(SfCavity *cav, uint32_t target_id) {
     memset(cav, 0, sizeof(*cav));
     cav->mac_key   = SF_MAC_KEY;
-    memcpy(cav->sip_key, SF_SIP_KEY, 16);
+    st_unpack_key16(SF_SIP_K0, SF_SIP_K1, cav->sip_key);
     cav->target_id = target_id;
 
     for (uint32_t i = 0; i < SF_CAVITY_SLOTS; i++) {

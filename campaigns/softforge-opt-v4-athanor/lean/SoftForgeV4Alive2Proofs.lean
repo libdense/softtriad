@@ -12,7 +12,7 @@ theorem sf4_alive2_rule_00 (x0 x1 : BitVec 32) :
   let l1 : BitVec 32 := (x0 &&& x1)
   let l2 : BitVec 32 := (l1 <<< (1 : BitVec 32))
   let l3 : BitVec 32 := (l0 - l2)
-  let r0 : BitVec 32 := (x1 ^^^ x0)
+  let r0 : BitVec 32 := (x0 ^^^ x1)
   l3 = r0 := by
   bv_decide
 #print axioms sf4_alive2_rule_00
@@ -67,7 +67,7 @@ theorem sf4_alive2_rule_05 (x0 x1 : BitVec 32) :
   let l1 : BitVec 32 := (x0 ||| x1)
   let l2 : BitVec 32 := (l1 <<< (1 : BitVec 32))
   let l3 : BitVec 32 := (l0 - l2)
-  let r0 : BitVec 32 := (x0 ^^^ x1)
+  let r0 : BitVec 32 := (x1 ^^^ x0)
   let r1 : BitVec 32 := ((0 : BitVec 32) - r0)
   l3 = r1 := by
   bv_decide
@@ -114,7 +114,7 @@ theorem sf4_alive2_rule_09 (x0 x1 : BitVec 32) :
   let l2 : BitVec 32 := (l0 + l1)
   let l3 : BitVec 32 := (l0 ^^^ l1)
   let l4 : BitVec 32 := (l2 - l3)
-  let r0 : BitVec 32 := (x1 &&& x0)
+  let r0 : BitVec 32 := (x0 &&& x1)
   let r1 : BitVec 32 := ((~~~(1 : BitVec 32)) &&& r0)
   (BitVec.uaddOverflow l0 l1 = false) → l4 = r1 := by
   bv_decide
@@ -142,7 +142,7 @@ theorem sf4_alive2_rule_12 (x0 x1 : BitVec 32) :
   let l3 : BitVec 32 := (l0 ^^^ l1)
   let l4 : BitVec 32 := (l2 - l3)
   let l5 : BitVec 32 := (l4 >>> (1 : BitVec 32))
-  let r0 : BitVec 32 := ((2147483646 : BitVec 32) &&& x0)
+  let r0 : BitVec 32 := (x0 &&& (2147483646 : BitVec 32))
   let r1 : BitVec 32 := (x1 &&& r0)
   (BitVec.uaddOverflow l0 l1 = false) → ((l4 >>> (1 : BitVec 32)) <<< (1 : BitVec 32) = l4) → l5 = r1 := by
   bv_decide
@@ -173,8 +173,8 @@ theorem sf4_alive2_rule_15 (x0 x1 : BitVec 32) :
   bv_decide
 #print axioms sf4_alive2_rule_15
 
--- Rule #16: dag_sig64=0x87bcfea470bc2003 lhs_nops=4 -> rhs_nops=2 alive2_flags=0x0
-theorem sf4_alive2_rule_16 (x0 x1 : BitVec 32) :
+-- Rule #17: dag_sig64=0x87bcfea470bc2003 lhs_nops=4 -> rhs_nops=2 alive2_flags=0x0
+theorem sf4_alive2_rule_17 (x0 x1 : BitVec 32) :
   let l0 : BitVec 32 := (~~~x1)
   let l1 : BitVec 32 := (x0 + l0)
   let l2 : BitVec 32 := (l1 &&& (1 : BitVec 32))
@@ -183,7 +183,7 @@ theorem sf4_alive2_rule_16 (x0 x1 : BitVec 32) :
   let r1 : BitVec 32 := (r0 &&& (1 : BitVec 32))
   l3 = r1 := by
   bv_decide
-#print axioms sf4_alive2_rule_16
+#print axioms sf4_alive2_rule_17
 
 -- Load-bearing Alive2 Counterexample Proofs (proving dropping nsw/nuw breaks soundness!)
 theorem sf4_alive2_counterexample_without_nsw :

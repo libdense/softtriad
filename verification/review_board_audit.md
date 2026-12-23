@@ -8,7 +8,7 @@
 
 ---
 
-## v1.0 (`1M` Swarm) — Rounds 1–3 (`PROMOTED / 36/36 PASS`)
+## v1.0 (`1M` Swarm) - Rounds 1–3 (`PROMOTED / 36/36 PASS`)
 
 | Round / ID | Reviewer | Severity | Defect Found | Resolution Applied |
 | :---: | :---: | :---: | :--- | :--- |
@@ -20,7 +20,7 @@
 
 ---
 
-## v2.0 (`10M` Swarm) — Rounds 4–6 (`PROMOTED / 44/44 PASS`)
+## v2.0 (`10M` Swarm) - Rounds 4–6 (`PROMOTED / 44/44 PASS`)
 
 | Round / ID | Reviewer | Severity | Defect Found | Resolution Applied |
 | :---: | :---: | :---: | :--- | :--- |
@@ -31,7 +31,7 @@
 
 ---
 
-## Round 6 — Final `v2.0` (`10M` Swarm) Da'at Sign-Off
+## Round 6 - Final `v2.0` (`10M` Swarm) Da'at Sign-Off
 
 - **Unresolved `BLOCKER` defects:** `0`
 - **Unresolved `MAJOR` defects:** `0`
@@ -41,7 +41,7 @@
 
 ---
 
-## v3.0 (`1B` Swarm · Unified UX, BYO-Code Plug-Ins & DX) — Rounds 7–9 (`PROMOTED / 64/64 PASS`)
+## v3.0 (`1B` Swarm · Unified UX, BYO-Code Plug-Ins & DX) - Rounds 7–9 (`PROMOTED / 64/64 PASS`)
 
 | Round / ID | Reviewer | Severity | Defect Found | Resolution Applied |
 | :---: | :---: | :---: | :--- | :--- |
@@ -50,7 +50,7 @@
 | **R8-01** | `Reviewer-B` | `MAJOR` | Red-team UX stress caught missing `--time` budget flag on `softtriad fuzz` and unguarded `OSError` when `-o` or `--report` pointed to an unwritable path (`/proc/cannot_write.c`). | Implemented `--time <Ns\|Nms>` duration parser and wrapped output writes in `OSError` -> actionable `[ERROR]` + `[HINT]` (`7/7` adversarial UX edge cases clean, `0` Python tracebacks). |
 | **R9-01** | `Reviewer-C` | `BLOCKER` | Cold clean-room `/tmp/softtriad_cleanroom_v3` unpack caught `16,384 B` disk write in `G38_verifier_hot_disk_0b` caused by Python writing `cli/__pycache__/softtriad_report.cpython-312.pyc` on first import. | Added `sys.dont_write_bytecode = True` before importing `softtriad_report` in `cli/softtriad`; clean-room `G38` dropped to exact **`0 B`**. |
 
-### Round 9 — Final `v3.0` (`1B` Swarm) Da'at Sign-Off
+### Round 9 - Final `v3.0` (`1B` Swarm) Da'at Sign-Off
 
 - **Unresolved `BLOCKER` / `MAJOR` defects:** `0` / `0`
 - **Independent Verifier (`verification/verify_softtriad.py`):** **`64/64` GATES PASS** (`verifier_hot_disk_bytes == 0 B`, `dso-ss` `4,624` LOC / `87.7%` bloat cut, `1B` 3-epoch 8-division exact conservation, `98%` `Gemini 4 Neon` / `2%` local micro-agent topology)

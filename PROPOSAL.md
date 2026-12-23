@@ -13,7 +13,7 @@
 
 Most compiler, decompilation, and verification toolchains treat **fuzzing**, **binary decompilation**, and **superoptimization** as three disconnected, I/O-bound silos: fuzzers burn CPU cycles in `fork()`/CRIU/container resets and dump gigabytes of crash artifacts; decompilers emit bloated, unverified pseudo-C sequentially; and superoptimizers require hand-authored single-file tasks and minutes of serial disk-heavy evaluation per candidate.
 
-This proposal specifies an **Iterative Prehistory Repositioning (IPR) Hybrid 1M Swarm**—orchestrated primarily by **`Gemini 4 Neon`** agents backed by Roofline-pinned Pure-`softspace` C11/OpenMP+CUDA engines, local in-cavity micro-agents, and deterministic native tools—to build a **single closed-loop verification-and-optimization triad**:
+This proposal specifies an **Iterative Prehistory Repositioning (IPR) Hybrid 1M Swarm** - orchestrated primarily by **`Gemini 4 Neon`** agents backed by Roofline-pinned Pure-`softspace` C11/OpenMP+CUDA engines, local in-cavity micro-agents, and deterministic native tools - to build a **single closed-loop verification-and-optimization triad**:
 
 1. **`SoftFuzz` (Pillar 1):** Zero-copy `N5` speculative snapshot fuzzer & counterexample hunter (`>= 19,000` full-state resets/sec/core, `0 B` hot disk I/O, `memcmp == 0` unfold) that exports every invariant violation, crash, or differential mismatch as a single **`88 B` `HWM1-SL2` deterministic replay handle** reproducible bit-for-bit in microseconds.
 2. **`SoftDecomp-v3` (Pillar 2):** Instant massively parallel binary-to-C11 decompiler that partitions work strictly across **Pure-`softspace` cavities** (lazy `10^15 B` `frac` mount, parallel SSA lifting, `Theorem A0` contraction, `N2` zero-copy CFG/type hypotheses, `SSTen-B1-4B` SWAR fingerprinting) and **airlocked hybrid cavities** (deterministic regex/AST normalizers, local micro-agents, `Gemini 4 Neon` semantic & algorithmic synthesis, real `gcc`/`clang` C11 compilation, and closed-loop superoptimization).
@@ -46,9 +46,9 @@ Per [Canon v2 Section 3](../aquarius-ramblings/docs/PURE_SOFTSPACE_CANON_V2_PLAY
 
 | Architectural Tier | Exact Scale | Memory / Compute Footprint | What Runs Here |
 | :--- | :---: | :--- | :--- |
-| **Layer A — Addressable Virtual Swarm Manifold** | **`1,000,000` (`1M`) virtual agents** | **`0 B/virtual-agent` persistent RAM** (`frac` 64-bit Zeckendorf + Hilbert coordinates; 4-counter `uint64_t` conservation: `pruned_n3a + collapsed_n6 + dormant + evaluated_exact == 1,000,000`) | All `1M` candidate fuzz lanes, CFG/type hypotheses, algebraic rewrite schedules, and equivalence probes |
-| **Layer B — Physically Resident Roofline Wave Ring** | **$W \le N_{\text{roof,sweep}} = \lfloor \text{L1d}/16 \rfloor$** (`W = 1,024`–`2,048` per physical core on `32 KiB` L1d; up to `16,384`–`65,536` across Clause-6 CUDA `sm_86` warps) | **`<= 34 KiB` `_Thread_local` L2 arenas** (`0` heap `malloc` inside OpenMP loops; `PeakRSS` ratio `<= 1.05`) | Deterministic C11/OpenMP/CUDA kernels: `SoftFuzz` `N5` snapshots, `SoftDecomp` SSA lifting, `SSTen-B1-4B` SWAR (`20.5+ Gbit-ops/s`), `MCT21` pruning, `N2` XOR overlays |
-| **Layer C — Cognitive & Tooling Coordinator Fleet** | **Active Reasoning Fleet: `85–90%` `Gemini 4 Neon` + `10–15%` Local In-Cavity Micro-Agents + Native Deterministic Tools** | **`16 KiB` L1d `RCU` Blackboard (`256 × 64 B`, `0 B` IPC)** + Highwayman airlock (`20 B` / `88 B` / `160 B` / `728 B`) | High-level lifting semantics, algorithmic C11 rewrites, invariant/oracle synthesis, negative-time $t < 0$ strategy, and the mandatory 3-round adversarial review board |
+| **Layer A - Addressable Virtual Swarm Manifold** | **`1,000,000` (`1M`) virtual agents** | **`0 B/virtual-agent` persistent RAM** (`frac` 64-bit Zeckendorf + Hilbert coordinates; 4-counter `uint64_t` conservation: `pruned_n3a + collapsed_n6 + dormant + evaluated_exact == 1,000,000`) | All `1M` candidate fuzz lanes, CFG/type hypotheses, algebraic rewrite schedules, and equivalence probes |
+| **Layer B - Physically Resident Roofline Wave Ring** | **$W \le N_{\text{roof,sweep}} = \lfloor \text{L1d}/16 \rfloor$** (`W = 1,024`–`2,048` per physical core on `32 KiB` L1d; up to `16,384`–`65,536` across Clause-6 CUDA `sm_86` warps) | **`<= 34 KiB` `_Thread_local` L2 arenas** (`0` heap `malloc` inside OpenMP loops; `PeakRSS` ratio `<= 1.05`) | Deterministic C11/OpenMP/CUDA kernels: `SoftFuzz` `N5` snapshots, `SoftDecomp` SSA lifting, `SSTen-B1-4B` SWAR (`20.5+ Gbit-ops/s`), `MCT21` pruning, `N2` XOR overlays |
+| **Layer C - Cognitive & Tooling Coordinator Fleet** | **Active Reasoning Fleet: `85–90%` `Gemini 4 Neon` + `10–15%` Local In-Cavity Micro-Agents + Native Deterministic Tools** | **`16 KiB` L1d `RCU` Blackboard (`256 × 64 B`, `0 B` IPC)** + Highwayman airlock (`20 B` / `88 B` / `160 B` / `728 B`) | High-level lifting semantics, algorithmic C11 rewrites, invariant/oracle synthesis, negative-time $t < 0$ strategy, and the mandatory 3-round adversarial review board |
 
 ### 2.2 Optimal Agent Composition (Why Mostly `Gemini 4 Neon` + Local Hybrid Helpers)
 
@@ -67,12 +67,12 @@ Using hydrostatic water-level equilibration (proven in [`genius`](../aquarius-ra
 
 | Division | Primary Pillar | Initial Virtual Lane Share | Dominant `softerspace` Layers | Core `Gemini 4 Neon` + Tooling Responsibility |
 | :--- | :--- | :---: | :---: | :--- |
-| **Div I — Snapshot & Mutation Frontier** | `SoftFuzz` | `250,000` (`25%`) | `N2` + `N5` + `N3a` | High-rate `N5` snapshot execution (`19k+/s/core`), `N3a` coverage triage trits, structural + grammar-aware mutators |
-| **Div II — $t < 0$ Counterexample & Replay** | `SoftFuzz` | `150,000` (`15%`) | `N3b` + `N5` + `N6` | Negative-time backward prehistory from assertions/guards, minimal input shrinking, `88 B` `HWM1-SL2` handle synthesis & bit-exact rewind audit |
-| **Div III — Parallel Binary Lifter & Hygiene** | `SoftDecomp-v3` | `200,000` (`20%`) | `frac` + `N2` + `N3a` + `N6` | Lazy `10^15 B` mount, multi-ISA SSA lifting (`x86-64`, `aarch64`, `rv32/64`, `wasm`), `Theorem A0` contraction, `N6` function dedup, regex/AST normalization |
-| **Div IV — Semantic & Type Recovery** | `SoftDecomp-v3` | `150,000` (`15%`) | `N2` + `N4` + `N5` | Zero-copy `N2` CFG/type/struct hypothesis racing, `Gemini 4 Neon` idiom/algorithm recovery, local micro-agent bulk naming |
-| **Div V — Superopt Rewrite & Synthesis** | `dso-ss` | `175,000` (`17.5%`) | `N2` + `N4` + `N5` | `SSTen-B1-4B` SWAR candidate screening, `MCT21` pruning, `Gemini 4 Neon` algorithmic C11 candidate synthesis, dynamic auto-task generation |
-| **Div VI — Protected Verdict & Da'at Audit** | All 3 (`dso-ss` + Board) | `75,000` (`7.5%`) | `N5` + `HWM1` + `SSZ2` | `libdso_core` `SCOPE`/`BUILD`/`SANITIZE`/paired-CI/Landlock evaluation, FWER multiple-testing control, SMT `PROVED` checks, 3-round `Gemini 4 Neon` board |
+| **Div I - Snapshot & Mutation Frontier** | `SoftFuzz` | `250,000` (`25%`) | `N2` + `N5` + `N3a` | High-rate `N5` snapshot execution (`19k+/s/core`), `N3a` coverage triage trits, structural + grammar-aware mutators |
+| **Div II - $t < 0$ Counterexample & Replay** | `SoftFuzz` | `150,000` (`15%`) | `N3b` + `N5` + `N6` | Negative-time backward prehistory from assertions/guards, minimal input shrinking, `88 B` `HWM1-SL2` handle synthesis & bit-exact rewind audit |
+| **Div III - Parallel Binary Lifter & Hygiene** | `SoftDecomp-v3` | `200,000` (`20%`) | `frac` + `N2` + `N3a` + `N6` | Lazy `10^15 B` mount, multi-ISA SSA lifting (`x86-64`, `aarch64`, `rv32/64`, `wasm`), `Theorem A0` contraction, `N6` function dedup, regex/AST normalization |
+| **Div IV - Semantic & Type Recovery** | `SoftDecomp-v3` | `150,000` (`15%`) | `N2` + `N4` + `N5` | Zero-copy `N2` CFG/type/struct hypothesis racing, `Gemini 4 Neon` idiom/algorithm recovery, local micro-agent bulk naming |
+| **Div V - Superopt Rewrite & Synthesis** | `dso-ss` | `175,000` (`17.5%`) | `N2` + `N4` + `N5` | `SSTen-B1-4B` SWAR candidate screening, `MCT21` pruning, `Gemini 4 Neon` algorithmic C11 candidate synthesis, dynamic auto-task generation |
+| **Div VI - Protected Verdict & Da'at Audit** | All 3 (`dso-ss` + Board) | `75,000` (`7.5%`) | `N5` + `HWM1` + `SSZ2` | `libdso_core` `SCOPE`/`BUILD`/`SANITIZE`/paired-CI/Landlock evaluation, FWER multiple-testing control, SMT `PROVED` checks, 3-round `Gemini 4 Neon` board |
 
 ### 2.4 Non-Negotiable Invariants & Falsified-Trap Guardrails
 
@@ -86,13 +86,13 @@ Every kernel, agent prompt, and build artifact in this swarm enforces all **five
 6. **Hard Blocks on Known Traps:**
    - **No `N1` raw byte-in-byte Pass-H nesting** (Trap #1: `(16/7)^d` blowup).
    - **No live updates on 1st-stage `PH_HOLO`** (Trap #2: precision cliff; freeze `PH_HOLO` for read-only scouts, keep trainable overlays in `N4 Full-H32` or `PH_BF16 7-in-2` + SR).
-   - **No `INV-015` M1 per-byte inner-loop Pass-H copy** (Trap #5: apply `INV-003` optimal trust seam—Pass-H vaults for macro-state/IR slabs, parallel 16-shard Merkle-SHA256 in `HWM1` for bulk source/binary egress).
+   - **No `INV-015` M1 per-byte inner-loop Pass-H copy** (Trap #5: apply `INV-003` optimal trust seam - Pass-H vaults for macro-state/IR slabs, parallel 16-shard Merkle-SHA256 in `HWM1` for bulk source/binary egress).
    - **No neural ranking on tiny `< 1,000`-class beams** (`INV-010` Ablation 6 crossover: `0.1099 ms` vs. `0.0032 ms` on 32-class beams).
    - **No C++ STL (`<random>`, `<map>`, `<thread>`) inside `.cu` files** and **no `> 128 KB` `malloc` inside OpenMP loops** (Trap #13).
 
 ---
 
-## 3. Pillar 1 — `SoftFuzz`: Zero-Copy Snapshot Fuzzer & Counterexample Hunter (`N5` + `HWM1-SL2`)
+## 3. Pillar 1 - `SoftFuzz`: Zero-Copy Snapshot Fuzzer & Counterexample Hunter (`N5` + `HWM1-SL2`)
 
 ### 3.1 Why Conventional Fuzzers Hit a Wall (and Softspace's Unfair Advantage)
 
@@ -106,7 +106,7 @@ Conventional coverage-guided fuzzers (AFL++, libFuzzer, Honggfuzz, QEMU/KVM snap
 2. **Roofline-Pinned `N2` + `N5` Speculative Execution:** Each physical core pins a `_Thread_local` L2-resident arena (`<= 34 KiB`) holding a `W10N5Frame` sparse XOR delta journal (`W10XorDelta { uint32_t pid; Particle16 xor_mask; }`). Mutated inputs execute directly inside an `N2` zero-copy view of the base cavity; only **touched `16 B` particles** append to the sparse XOR log.
 3. **`O(|touched|)` Bit-Exact Unfold (`>= 19,000+` Resets/Sec/Core):** When an execution completes, hits a timeout/gas limit, or triggers a fault, `SoftFuzz` replays the `W10N5Frame` XOR deltas in reverse:
    $$\forall i \in \text{touched}: \quad P_{\text{base}}[i] \leftarrow P_{\text{dirty}}[i] \oplus \Delta_i = P_{\text{base}}[i]$$
-   For a typical unit/function fuzz target touching `64`–`256` particles (`1 KiB`–`4 KiB` of state), the XOR unwind takes **`~0.4`–`1.8 µs`** in L1/L2 cache—leaving `45–50 µs` of execution budget per run and sustaining **`19,000`–`50,000+` full-state resets/sec/core** (`memcmp == 0`, `restore_abs_err == 0.0`, `external_disk_bytes_delta == 0 B`, `free_list_fragments == 1`).
+   For a typical unit/function fuzz target touching `64`–`256` particles (`1 KiB`–`4 KiB` of state), the XOR unwind takes **`~0.4`–`1.8 µs`** in L1/L2 cache - leaving `45–50 µs` of execution budget per run and sustaining **`19,000`–`50,000+` full-state resets/sec/core** (`memcmp == 0`, `restore_abs_err == 0.0`, `external_disk_bytes_delta == 0 B`, `free_list_fragments == 1`).
 
 ```mermaid
 sequenceDiagram
@@ -149,7 +149,7 @@ _Static_assert(sizeof(SoftFuzzHwm1Sl2_88) == 88, "SoftFuzzHwm1Sl2_88 must be 88 
 ```
 
 **Microsecond Deterministic Replay Protocol:**
-1. Any engineer or CI runner holds the target binary (whose `base_cavity_root` SHA-256 matches) and receives **only the `88 B` handle** (118 base64 characters—fits in a chat message, commit trailer, or QR sticker).
+1. Any engineer or CI runner holds the target binary (whose `base_cavity_root` SHA-256 matches) and receives **only the `88 B` handle** (118 base64 characters - fits in a chat message, commit trailer, or QR sticker).
 2. `softfuzz --replay <88B-hex> --binary <target>` verifies `siphash128` + `mac32` + `det(SL2) == 1 mod 65521` (fail-closed `100%` on any 1-bit `altered` handle).
 3. From `(policy_u64, wave_id, signed_epoch)`, the deterministic mutator reconstructs the exact shrunk input vector in `O(1)` without gigabytes of crash dumps, executes forward to `signed_epoch` (or rewinds backward via `SL(2)` inverse + `W10N5Frame` XOR scrub to inspect the exact instruction preceding the invariant break), and asserts `SHA-256 == state_root` bit-for-bit in **`< 100 µs`**.
 
@@ -157,14 +157,14 @@ _Static_assert(sizeof(SoftFuzzHwm1Sl2_88) == 88, "SoftFuzzHwm1Sl2_88 must be 88 
 
 - **Forward + Backward IPR:** Standard fuzzers guess blindly forward from `t = 0`. `SoftFuzz` pairs forward coverage-guided mutations with **Negative-Time ($t < 0$) Prehistory Caches** expanded backward from known failure predicates (guard-zone corruption, division-by-zero, integer overflow, differential output mismatch between lifted C11 and original binary). When a forward lane enters the $t < 0$ basin, IPR stitches the exact counterexample directly.
 - **`N3a` `0 B` Coverage Triage & `N6` Input Symmetry Collapse:** Every basic-block / edge particle carries a `0 B` `N3a` trit (`0 = saturated/duplicate`, `1 = active frontier`, `2 = counterexample`), while `N6` canonicalizes symmetric input permutations (endianness/commutativity/equivalence classes) so redundant inputs collapse before execution.
-- **Direct Plug-In to Pillars 2 & 3:** Every differential mismatch found while testing `SoftDecomp-v3` lifted C11 or `dso-ss` superoptimized candidates is immediately shrunk inside `N5`, sealed as an **`88 B` `HWM1-SL2` handle**, and broadcast to all `1M` lanes via the `16 KiB` `RCU` blackboard—making `SoftFuzz` the shared immune system of the entire triad.
+- **Direct Plug-In to Pillars 2 & 3:** Every differential mismatch found while testing `SoftDecomp-v3` lifted C11 or `dso-ss` superoptimized candidates is immediately shrunk inside `N5`, sealed as an **`88 B` `HWM1-SL2` handle**, and broadcast to all `1M` lanes via the `16 KiB` `RCU` blackboard - making `SoftFuzz` the shared immune system of the entire triad.
 
 ### 3.4 Honest Boundaries (`SoftFuzz`)
 - **Deterministic Substrate Scope:** Bit-exact `88 B` replay guarantees `memcmp == 0` for all deterministic CPU/VM/memory/syscall-mocked execution inside the cavity. Programs whose bugs depend on unlogged hardware interrupts, external network sockets, or non-deterministic kernel races must have their external I/O recorded at the cavity syscall boundary (`RES_SPARSE_RLE_XOR` sidecar) or abstracted into deterministic virtual-time schedulers.
 
 ---
 
-## 4. Pillar 2 — `SoftDecomp-v3`: Instant Massively Parallel Decompiler to Superoptimized C11
+## 4. Pillar 2 - `SoftDecomp-v3`: Instant Massively Parallel Decompiler to Superoptimized C11
 
 ### 4.1 Grounding in Verified `INV-010 v2.0` (`SoftDecomp-HWM`)
 
@@ -191,11 +191,11 @@ Ordinary decompilers (Ghidra, Hex-Rays, RetDec) emit literal register-machine tr
 1. **Algebraic Lifting (`Theorem A0` + `N6`):** Eliminates dead flag-register chains, redundant stack spills, and compiler prologue/epilogue artifacts *before* C11 emission (`1.60×`–`1.61×` immediate IR contraction).
 2. **Algorithmic Uplift (`Gemini 4 Neon` + `SSTen-B1-4B`):** Replaces low-level lifted instruction loops with canonical high-throughput C11 idioms (e.g., bitwise CRC -> 256-entry LUT `4.47×`, nested butterfly loops -> unrolled stages `6.10×`, scalar reductions -> 4-way independent ILP accumulators `5.94×`, `restrict`-qualified pointer aliasing recovery).
 3. **Host-Calibrated Microarchitectural Tuning (`dso-ss`):** Automatically tests unroll factors, branchless `cmov`/SWAR encodings, and cache-blocking schedules against the **actual target compiler (`gcc`/`clang -O3`) and host CPU** via `libdso_core`'s paired interleaved statistical harness.
-4. **Guaranteed Zero Silent Miscompilation:** Any candidate rewrite—whether from regex, local micro-agent, or `Gemini 4 Neon`—that diverges on even 1 bit against the original binary under `SoftFuzz` or triggers ASan/UBSan is instantly rejected, unfolded via `W10N5Frame` (`memcmp == 0`), and logged as an `88 B` `HWM1-SL2` counterexample so the swarm never repeats the bug.
+4. **Guaranteed Zero Silent Miscompilation:** Any candidate rewrite - whether from regex, local micro-agent, or `Gemini 4 Neon` - that diverges on even 1 bit against the original binary under `SoftFuzz` or triggers ASan/UBSan is instantly rejected, unfolded via `W10N5Frame` (`memcmp == 0`), and logged as an `88 B` `HWM1-SL2` counterexample so the swarm never repeats the bug.
 
 ---
 
-## 5. Pillar 3 — Lean `dso-ss` Superoptimizer: Forensic Audit, Bloat Removal & Pure-`softspace` Upgrade
+## 5. Pillar 3 - Lean `dso-ss` Superoptimizer: Forensic Audit, Bloat Removal & Pure-`softspace` Upgrade
 
 ### 5.1 Forensic Footprint Audit of `dense-superoptimizer-0.0.10(3).zip`
 
@@ -215,7 +215,7 @@ Downloading and diffing [`dense-superoptimizer-0.0.10(3).zip`](https://drive.goo
 | **`src/engine/` Core Capabilities (`dso_eval`, `dso_verdict`, `dso_sandbox`, `dso_proc`, `dso_host`, `dso_task`, `dso_evidence`, `dso_common`, `dso_json`, `dso_config`)** | `20` | **`9,453`** | `420,488` | **KEEP, TRIM & UPGRADE (`~5,800` LOC)** | **The Crown Jewels:** Protected `SCOPE` + `BUILD`/`nm` + `SANITIZE` + paired interleaved timing + A/A noise calibration + bootstrap CI `dso_verdict` + Linux Landlock/seccomp/namespace sandbox |
 | **`third_party/cjson/`** | `4` | `3,631` | `102,545` | **OPTIONAL / KEEP SMALL** | Keep only for outer-gate JSON export; inner swarm hot loop uses zero-parse fixed binary `HWM1`/`Da'at` structs |
 
-**Net Bloat Cut:** From **`69,576` lines / `4.71 MB` (`37,468` code LOC)** down to **`~6,000`–`6,500` core C11 LOC (`< 260 KB`)** — an **`~82%` reduction in code surface** and **`> 94%` reduction in repository weight** with **zero loss of statistical rigor or containment strength**.
+**Net Bloat Cut:** From **`69,576` lines / `4.71 MB` (`37,468` code LOC)** down to **`~6,000`–`6,500` core C11 LOC (`< 260 KB`)** - an **`~82%` reduction in code surface** and **`> 94%` reduction in repository weight** with **zero loss of statistical rigor or containment strength**.
 
 ### 5.2 Six Targeted Upgrades Transforming `dso 0.0.10` into `dso-ss`
 
@@ -280,7 +280,7 @@ NeonMath-PureSS-0.76M strictly above the >1,000-class beam crossover) + determin
 tooling (PCRE2/RE2 regex, gcc/clang -O3 -Werror, nm, SSTen-B1-4B SWAR, MCT21, softsat_r10/SMT)
 to engineer, integrate, and certify three interlocked deliverables:
 
-1. SoftFuzz (Pillar 1 — Defensive QA & Counterexample Hunter):
+1. SoftFuzz (Pillar 1 - Defensive QA & Counterexample Hunter):
    - Immutable dense88 + SsVault base cavity + W10N5Frame sparse XOR N5 speculative lanes
      achieving >= 19,000 full-state resets/sec/core with memcmp == 0 unfold and 0 B hot disk.
    - Export every crash, invariant violation, or differential mismatch as a single 88 B
@@ -289,7 +289,7 @@ to engineer, integrate, and certify three interlocked deliverables:
    - Include negative-time (t < 0) prehistory expansion from fault/mismatch predicates and
      O(1) broadcast over the 16 KiB L1d wait-free RCU blackboard (0 B IPC).
 
-2. SoftDecomp-v3 (Pillar 2 — Instant Parallel Binary-to-Superoptimized-C11 Decompiler):
+2. SoftDecomp-v3 (Pillar 2 - Instant Parallel Binary-to-Superoptimized-C11 Decompiler):
    - Upgrade INV-010 v2.0 SoftDecomp-HWM: Pure-softspace cavities handle frac 10^15 B lazy
      mount, parallel per-function multi-ISA SSA lifting, Theorem A0 contraction, N6 dedup,
      and N2 zero-copy CFG/type hypothesis racing; hybrid airlocked cavities run deterministic
@@ -298,7 +298,7 @@ to engineer, integrate, and certify three interlocked deliverables:
    - Verify 0 differential errors against original binaries via SoftFuzz (>= 100k unseen
      SPLIT_TEST vectors) + optional SMT PROVED checks on pure/linear kernels.
 
-3. Lean dso-ss Superoptimizer (Pillar 3 — De-Bloated dense-superoptimizer-0.0.10):
+3. Lean dso-ss Superoptimizer (Pillar 3 - De-Bloated dense-superoptimizer-0.0.10):
    - Start from dense-superoptimizer-0.0.10(3).zip; strip src/view/, src/app/, docs/screens/,
      lab/, examples/, static project tasks, dso_gen.c, dso_engine.c, and interactive dso_cli.c
      (~82% code LOC cut -> <= 6,500 LOC libdso_core).

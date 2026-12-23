@@ -98,32 +98,48 @@ static inline void store_be32(uint8_t *p, uint32_t v) {
 }
 
 /* ============================================================================
- * 2. SHA-256 & SipHash-2-4-128
+ * 2. SHA-256 & SipHash-2-4-128 (Zero-LUT AP-4 Compliant)
  * ============================================================================ */
-static const uint32_t ST_SHA256_K[64] = {
-    0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
-    0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
-    0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
-    0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
-    0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
-    0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
-    0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
-    0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
-};
-
-static void sha256_block(uint32_t h[8], const uint8_t blk[64]) {
-    uint32_t w[64];
-    for (int i = 0; i < 16; i++) w[i] = load_be32(blk + 4 * i);
-    for (int i = 16; i < 64; i++) {
-        uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-        uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+uint32_t st_sha256_k(uint32_t i) {
+    switch (i) {
+        case  0: return 0x428a2f98u; case  1: return 0x71374491u; case  2: return 0xb5c0fbcfu; case  3: return 0xe9b5dba5u;
+        case  4: return 0x3956c25bu; case  5: return 0x59f111f1u; case  6: return 0x923f82a4u; case  7: return 0xab1c5ed5u;
+        case  8: return 0xd807aa98u; case  9: return 0x12835b01u; case 10: return 0x243185beu; case 11: return 0x550c7dc3u;
+        case 12: return 0x72be5d74u; case 13: return 0x80deb1feu; case 14: return 0x9bdc06a7u; case 15: return 0xc19bf174u;
+        case 16: return 0xe49b69c1u; case 17: return 0xefbe4786u; case 18: return 0x0fc19dc6u; case 19: return 0x240ca1ccu;
+        case 20: return 0x2de92c6fu; case 21: return 0x4a7484aau; case 22: return 0x5cb0a9dcu; case 23: return 0x76f988dau;
+        case 24: return 0x983e5152u; case 25: return 0xa831c66du; case 26: return 0xb00327c8u; case 27: return 0xbf597fc7u;
+        case 28: return 0xc6e00bf3u; case 29: return 0xd5a79147u; case 30: return 0x06ca6351u; case 31: return 0x14292967u;
+        case 32: return 0x27b70a85u; case 33: return 0x2e1b2138u; case 34: return 0x4d2c6dfcu; case 35: return 0x53380d13u;
+        case 36: return 0x650a7354u; case 37: return 0x766a0abbu; case 38: return 0x81c2c92eu; case 39: return 0x92722c85u;
+        case 40: return 0xa2bfe8a1u; case 41: return 0xa81a664bu; case 42: return 0xc24b8b70u; case 43: return 0xc76c51a3u;
+        case 44: return 0xd192e819u; case 45: return 0xd6990624u; case 46: return 0xf40e3585u; case 47: return 0x106aa070u;
+        case 48: return 0x19a4c116u; case 49: return 0x1e376c08u; case 50: return 0x2748774cu; case 51: return 0x34b0bcb5u;
+        case 52: return 0x391c0cb3u; case 53: return 0x4ed8aa4au; case 54: return 0x5b9cca4fu; case 55: return 0x682e6ff3u;
+        case 56: return 0x748f82eeu; case 57: return 0x78a5636fu; case 58: return 0x84c87814u; case 59: return 0x8cc70208u;
+        case 60: return 0x90befffau; case 61: return 0xa4506cebu; case 62: return 0xbef9a3f7u; default: return 0xc67178f2u;
     }
+}
+
+static void sha256_block(uint32_t *h, const uint8_t *blk) {
+    uint32_t w[16];
+    for (int i = 0; i < 16; i++) w[i] = load_be32(blk + 4 * i);
     uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
     for (int i = 0; i < 64; i++) {
+        uint32_t wi;
+        if (i < 16) {
+            wi = w[i];
+        } else {
+            uint32_t w15 = w[(i - 15) & 15];
+            uint32_t w2  = w[(i - 2)  & 15];
+            uint32_t s0  = rotr32(w15, 7) ^ rotr32(w15, 18) ^ (w15 >> 3);
+            uint32_t s1  = rotr32(w2, 17) ^ rotr32(w2, 19) ^ (w2 >> 10);
+            wi = w[i & 15] + s0 + w[(i - 7) & 15] + s1;
+            w[i & 15] = wi;
+        }
         uint32_t S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
         uint32_t ch = (e & f) ^ ((~e) & g);
-        uint32_t t1 = k + S1 + ch + ST_SHA256_K[i] + w[i];
+        uint32_t t1 = k + S1 + ch + st_sha256_k((uint32_t)i) + wi;
         uint32_t S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
         uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
         uint32_t t2 = S0 + maj;
@@ -206,10 +222,11 @@ void st_siphash24_128(const uint8_t key[16], const uint8_t *data, size_t len, ui
 }
 
 void st_hex_encode(const uint8_t *in, size_t len, char *out_hex) {
-    static const char HEX[] = "0123456789abcdef";
     for (size_t i = 0; i < len; i++) {
-        out_hex[2u * i]      = HEX[(in[i] >> 4) & 0xFu];
-        out_hex[2u * i + 1u] = HEX[in[i] & 0xFu];
+        uint8_t hi = (uint8_t)((in[i] >> 4) & 0xFu);
+        uint8_t lo = (uint8_t)(in[i] & 0xFu);
+        out_hex[2u * i]      = (hi < 10u) ? (char)('0' + hi) : (char)('a' + (hi - 10u));
+        out_hex[2u * i + 1u] = (lo < 10u) ? (char)('0' + lo) : (char)('a' + (lo - 10u));
     }
     out_hex[2u * len] = '\0';
 }
@@ -661,18 +678,18 @@ int st_hwm1_oracle_verify(const StHwm1Oracle160 *o, const uint8_t sip_key[16]) {
     return diff == 0 ? 0 : -1;
 }
 
-static void merkle16_root(const uint8_t leaves[16][32], uint8_t out_root[32]) {
-    uint8_t lvl[16][32];
-    memcpy(lvl, leaves, sizeof(lvl));
+static void merkle16_root(const uint8_t (*leaves)[32], uint8_t *out_root) {
+    uint8_t lvl[512];
+    memcpy(lvl, leaves, 512u);
     for (int width = 16; width > 1; width >>= 1) {
         for (int i = 0; i < width / 2; i++) {
             uint8_t pair[64];
-            memcpy(pair, lvl[2 * i], 32);
-            memcpy(pair + 32, lvl[2 * i + 1], 32);
-            st_sha256(pair, 64u, lvl[i]);
+            memcpy(pair, lvl + (size_t)(2 * i) * 32u, 32u);
+            memcpy(pair + 32, lvl + (size_t)(2 * i + 1) * 32u, 32u);
+            st_sha256(pair, 64u, lvl + (size_t)i * 32u);
         }
     }
-    memcpy(out_root, lvl[0], 32);
+    memcpy(out_root, lvl, 32u);
 }
 
 void st_ssz2_seal(StSsz2_728 *s, uint64_t addressable_cells, uint64_t pruned_n3a,
@@ -739,25 +756,22 @@ void st_rcu_publish_shard(StRcuBlackboard256 *bb, uint32_t shard_id, uint32_t di
  * 9. frac 64-Bit Fibonacci Zeckendorf (92 Fib bits -> full uint64_t / 10^15 B) & Skilling 3D Hilbert
  * ============================================================================ */
 #define ST_FIB_COUNT 92
-static uint64_t st_fib_table[ST_FIB_COUNT];
-static int      st_fib_ready = 0;
 
-static void init_fib(void) {
-    if (st_fib_ready) return;
-    st_fib_table[0] = 1ull;
-    st_fib_table[1] = 2ull;
+static void st_build_fib_local(uint64_t fib[ST_FIB_COUNT]) {
+    fib[0] = 1ull;
+    fib[1] = 2ull;
     for (int i = 2; i < ST_FIB_COUNT; i++) {
-        st_fib_table[i] = st_fib_table[i - 1] + st_fib_table[i - 2];
+        fib[i] = fib[i - 1] + fib[i - 2];
     }
-    st_fib_ready = 1;
 }
 
 StZeck128 st_zeck_encode(uint64_t n) {
-    init_fib();
+    uint64_t fib[ST_FIB_COUNT];
+    st_build_fib_local(fib);
     StZeck128 z = {0ull, 0u};
     for (int i = ST_FIB_COUNT - 1; i >= 0; i--) {
-        if (st_fib_table[i] <= n) {
-            n -= st_fib_table[i];
+        if (fib[i] <= n) {
+            n -= fib[i];
             if (i < 64) z.lo |= (1ull << i);
             else        z.hi |= (1u << (i - 64));
         }
@@ -766,13 +780,14 @@ StZeck128 st_zeck_encode(uint64_t n) {
 }
 
 uint64_t st_zeck_decode(StZeck128 z) {
-    init_fib();
+    uint64_t fib[ST_FIB_COUNT];
+    st_build_fib_local(fib);
     uint64_t n = 0;
     for (int i = 0; i < 64; i++) {
-        if (z.lo & (1ull << i)) n += st_fib_table[i];
+        if (z.lo & (1ull << i)) n += fib[i];
     }
     for (int i = 64; i < ST_FIB_COUNT; i++) {
-        if (z.hi & (1u << (i - 64))) n += st_fib_table[i];
+        if (z.hi & (1u << (i - 64))) n += fib[i];
     }
     return n;
 }

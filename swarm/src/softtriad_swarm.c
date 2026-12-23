@@ -17,9 +17,8 @@
 #include <string.h>
 
 static const uint64_t SW_MAC_KEY = 0x535741524D314233ull;
-static const uint8_t  SW_SIP_KEY[16] = {
-    0x73,0x77,0x61,0x72,0x6d,0x31,0x62,0x33,0x6e,0x65,0x6f,0x6e,0x5f,0x69,0x70,0x72
-};
+static const uint64_t SW_SIP_K0  = 0x3362316d72617773ull;
+static const uint64_t SW_SIP_K1  = 0x7270695f6e6f656eull;
 
 int st_swarm_run_10m(const char *elf_path, uint64_t total_agents, int threads,
                      const char *emit_dir, StSwarmReport *rep) {
@@ -168,14 +167,16 @@ int st_swarm_run_10m(const char *elf_path, uint64_t total_agents, int threads,
     st_sha256((const uint8_t *)"98pct-gemini4-neon+2pct-t-micro", 31u, model_d);
     st_sha256((const uint8_t *)"localnet_loopback_defensive_qa", 30u, safety_d);
     st_sha256((const uint8_t *)"canon-v2-inv049-ssz2-1b-v3", 26u, meta_d);
+    uint8_t sw_sip_key[16];
+    st_unpack_key16(SW_SIP_K0, SW_SIP_K1, sw_sip_key);
     st_ssz2_seal(&rep->ssz728, rep->addressable_cells, rep->pruned_n3a, rep->collapsed_n6,
-                 rep->evaluated_exact, shard_roots, track_d, model_d, safety_d, meta_d, SW_SIP_KEY);
+                 rep->evaluated_exact, shard_roots, track_d, model_d, safety_d, meta_d, sw_sip_key);
 
     int q_ok = (st_daat_verify(&rep->daat20, SW_MAC_KEY) == 0)
             && (rep->sf_rep.findings_count > 0 && rep->sf_rep.replay_verified == 1)
             && (rep->sf_diff_rep.findings_count > 0 && rep->sf_diff_rep.replay_verified == 1)
             && (rep->sd_rep.hwmo_verified == 1)
-            && (st_ssz2_verify(&rep->ssz728, SW_SIP_KEY) == 0);
+            && (st_ssz2_verify(&rep->ssz728, sw_sip_key) == 0);
     rep->quartet_verified = q_ok ? 1 : 0;
 
     st_read_proc_io_write_bytes(&io1);

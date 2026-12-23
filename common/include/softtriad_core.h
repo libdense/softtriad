@@ -248,6 +248,15 @@ uint64_t  st_hilbert3d_key(uint32_t x, uint32_t y, uint32_t z);
 uint32_t  st_b1_4b_hamming256(const uint64_t a[4], const uint64_t b[4]);
 
 /* Full self-test suite for Canon v2 invariants & tamper sweeps */
+static inline void st_unpack_key16(uint64_t k0, uint64_t k1, uint8_t out[16]) {
+    for (int i = 0; i < 8; i++) {
+        out[i]     = (uint8_t)((k0 >> (8 * i)) & 0xFFu);
+        out[8 + i] = (uint8_t)((k1 >> (8 * i)) & 0xFFu);
+    }
+}
+
+uint32_t st_sha256_k(uint32_t i);
+
 typedef struct {
     int passh_tamper_caught;    /* out of 128 */
     int dense88_tamper_caught;  /* out of 1024 */

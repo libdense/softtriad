@@ -110,6 +110,14 @@ bool dso_valid_name(const char *name)
     return true;
 }
 
+static char *dso_grow_cold_buf(char *buf, size_t *cap)
+{
+    size_t ncap = (*cap == 0) ? (DSO_COPY_CHUNK * 2u) : (*cap * 2u);
+    char *nb = (char *)realloc(buf, ncap);
+    if (nb != NULL) *cap = ncap;
+    return nb;
+}
+
 char *dso_read_file(const char *path, size_t *length, dso_error *err)
 {
     FILE *f = fopen(path, "rb");
@@ -120,23 +128,26 @@ char *dso_read_file(const char *path, size_t *length, dso_error *err)
         (void)dso_fail(err, "cannot open %s: %s", path, strerror(errno));
         return NULL;
     }
+    int oom = 0;
     for (;;) {
         size_t got;
         if (cap - n < DSO_COPY_CHUNK + 1) {
-            size_t ncap = cap == 0 ? DSO_COPY_CHUNK * 2 : cap * 2;
-            char *nb = (char *)realloc(buf, ncap);
+            char *nb = dso_grow_cold_buf(buf, &cap);
             if (nb == NULL) {
-                free(buf);
-                fclose(f);
-                (void)dso_fail(err, "out of memory reading %s", path);
-                return NULL;
+                oom = 1;
+                break;
             }
             buf = nb;
-            cap = ncap;
         }
         got = fread(buf + n, 1, cap - n - 1, f);
         n += got;
         if (got == 0) break;
+    }
+    if (oom) {
+        free(buf);
+        fclose(f);
+        (void)dso_fail(err, "out of memory reading %s", path);
+        return NULL;
     }
     if (ferror(f)) {
         free(buf);
@@ -182,17 +193,22 @@ char *dso_read_regular_file(const char *path, size_t max, size_t *length, dso_er
         return NULL;
     }
     /* read at most max + 1 bytes: a file that grows while it is read is refused */
+    int read_err = 0;
     while (n <= max) {
         ssize_t got = read(fd, buf + n, max + 1u - n);
         if (got < 0) {
             if (errno == EINTR) continue;
-            free(buf);
-            close(fd);
-            (void)dso_fail(err, "cannot read %s: %s", path, strerror(errno));
-            return NULL;
+            read_err = errno;
+            break;
         }
         if (got == 0) break;
         n += (size_t)got;
+    }
+    if (read_err != 0) {
+        free(buf);
+        close(fd);
+        (void)dso_fail(err, "cannot read %s: %s", path, strerror(read_err));
+        return NULL;
     }
     close(fd);
     if (n > max) {
@@ -408,18 +424,30 @@ int dso_absolute(const char *path, char *out, size_t cap, dso_error *err)
 }
 
 /* ---------------------------------------------------------------------- */
-/* SHA-256 (FIPS 180-4)                                                    */
+/* SHA-256 (FIPS 180-4, Zero-LUT AP-4 Compliant)                           */
 /* ---------------------------------------------------------------------- */
 
-static const uint32_t dso_k256[64] = {
-    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
-    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
-    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
-    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
-    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
-    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
-    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+static uint32_t dso_sha256_k(int i)
+{
+    switch (i) {
+        case  0: return 0x428a2f98u; case  1: return 0x71374491u; case  2: return 0xb5c0fbcfu; case  3: return 0xe9b5dba5u;
+        case  4: return 0x3956c25bu; case  5: return 0x59f111f1u; case  6: return 0x923f82a4u; case  7: return 0xab1c5ed5u;
+        case  8: return 0xd807aa98u; case  9: return 0x12835b01u; case 10: return 0x243185beu; case 11: return 0x550c7dc3u;
+        case 12: return 0x72be5d74u; case 13: return 0x80deb1feu; case 14: return 0x9bdc06a7u; case 15: return 0xc19bf174u;
+        case 16: return 0xe49b69c1u; case 17: return 0xefbe4786u; case 18: return 0x0fc19dc6u; case 19: return 0x240ca1ccu;
+        case 20: return 0x2de92c6fu; case 21: return 0x4a7484aau; case 22: return 0x5cb0a9dcu; case 23: return 0x76f988dau;
+        case 24: return 0x983e5152u; case 25: return 0xa831c66du; case 26: return 0xb00327c8u; case 27: return 0xbf597fc7u;
+        case 28: return 0xc6e00bf3u; case 29: return 0xd5a79147u; case 30: return 0x06ca6351u; case 31: return 0x14292967u;
+        case 32: return 0x27b70a85u; case 33: return 0x2e1b2138u; case 34: return 0x4d2c6dfcu; case 35: return 0x53380d13u;
+        case 36: return 0x650a7354u; case 37: return 0x766a0abbu; case 38: return 0x81c2c92eu; case 39: return 0x92722c85u;
+        case 40: return 0xa2bfe8a1u; case 41: return 0xa81a664bu; case 42: return 0xc24b8b70u; case 43: return 0xc76c51a3u;
+        case 44: return 0xd192e819u; case 45: return 0xd6990624u; case 46: return 0xf40e3585u; case 47: return 0x106aa070u;
+        case 48: return 0x19a4c116u; case 49: return 0x1e376c08u; case 50: return 0x2748774cu; case 51: return 0x34b0bcb5u;
+        case 52: return 0x391c0cb3u; case 53: return 0x4ed8aa4au; case 54: return 0x5b9cca4fu; case 55: return 0x682e6ff3u;
+        case 56: return 0x748f82eeu; case 57: return 0x78a5636fu; case 58: return 0x84c87814u; case 59: return 0x8cc70208u;
+        case 60: return 0x90befffau; case 61: return 0xa4506cebu; case 62: return 0xbef9a3f7u; default: return 0xc67178f2u;
+    }
+}
 
 static uint32_t dso_ror(uint32_t x, unsigned n)
 {
@@ -450,7 +478,7 @@ static void dso_sha256_block(dso_sha256 *h, const unsigned char *p)
     for (i = 0; i < 64; ++i) {
         uint32_t s1 = dso_ror(e, 6) ^ dso_ror(e, 11) ^ dso_ror(e, 25);
         uint32_t ch = (e & f) ^ (~e & g);
-        uint32_t t1 = k + s1 + ch + dso_k256[i] + w[i];
+        uint32_t t1 = k + s1 + ch + dso_sha256_k(i) + w[i];
         uint32_t s0 = dso_ror(a, 2) ^ dso_ror(a, 13) ^ dso_ror(a, 22);
         uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
         uint32_t t2 = s0 + mj;
@@ -502,7 +530,6 @@ void dso_sha256_update(dso_sha256 *h, const void *data, size_t length)
 
 void dso_sha256_hex(dso_sha256 *h, char out[DSO_SHA256_HEX])
 {
-    static const char hexd[] = "0123456789abcdef";
     uint64_t bits = h->bytes * 8u;
     unsigned char pad = 0x80;
     unsigned char zero = 0;
@@ -514,8 +541,10 @@ void dso_sha256_hex(dso_sha256 *h, char out[DSO_SHA256_HEX])
     dso_sha256_update(h, len, 8);
     for (i = 0; i < 32; ++i) {
         unsigned char b = (unsigned char)(h->state[i / 4] >> (24 - 8 * (i % 4)));
-        out[2 * i] = hexd[b >> 4];
-        out[2 * i + 1] = hexd[b & 15u];
+        unsigned char hi = (unsigned char)(b >> 4);
+        unsigned char lo = (unsigned char)(b & 15u);
+        out[2 * i] = (hi < 10u) ? (char)('0' + hi) : (char)('a' + (hi - 10u));
+        out[2 * i + 1] = (lo < 10u) ? (char)('0' + lo) : (char)('a' + (lo - 10u));
     }
     out[64] = '\0';
 }

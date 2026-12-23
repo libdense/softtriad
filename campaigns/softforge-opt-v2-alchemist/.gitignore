@@ -1,6 +1,0 @@
-bin/
-__pycache__/
-*.pyc
-*.o
-*.ptx
-*.sass

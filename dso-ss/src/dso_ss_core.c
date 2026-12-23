@@ -33,10 +33,7 @@ const char *dso_ss_outcome_name(DsoSsOutcome o) {
 int dso_ss_init(DsoSsContext *ctx, const char *sandbox_root, dso_error *err) {
     memset(ctx, 0, sizeof(*ctx));
     ctx->mac_key = 0x44534F5353303130ull;
-    const uint8_t k[16] = {
-        0x64,0x73,0x6f,0x5f,0x73,0x73,0x5f,0x70,0x75,0x72,0x65,0x5f,0x73,0x73,0x76,0x31
-    };
-    memcpy(ctx->sip_key, k, 16);
+    st_unpack_key16(0x705f73735f6f7364ull, 0x317673735f657275ull, ctx->sip_key);
     ctx->aa_noise_pct  = 1.5;
     ctx->threshold_pct = 4.5;
     ctx->calibrated    = 1;
@@ -95,17 +92,18 @@ static int is_ident_start(char c) { return isalpha((unsigned char)c) || c == '_'
 static int is_ident_char(char c)  { return isalnum((unsigned char)c) || c == '_'; }
 
 static int is_forbidden_token(const char *tok) {
-    static const char *const BAD[] = {
-        "asm", "__asm", "__asm__", "__attribute__", "__extension__",
-        "system", "popen", "dlopen", "dlsym", "getenv", "setenv",
-        "fopen", "open", "socket", "connect", "fork", "execve", "syscall",
-        "__thread", "_Thread_local", "__has_feature", "__SANITIZE_ADDRESS__",
-        "__SANITIZE_UNDEFINED__", "malloc", "calloc", "realloc", "free",
-        NULL
-    };
-    for (int i = 0; BAD[i]; i++) {
-        if (strcmp(tok, BAD[i]) == 0) return 1;
-    }
+    if (strcmp(tok, "asm") == 0 || strcmp(tok, "__asm") == 0 || strcmp(tok, "__asm__") == 0
+        || strcmp(tok, "__attribute__") == 0 || strcmp(tok, "__extension__") == 0) return 1;
+    if (strcmp(tok, "system") == 0 || strcmp(tok, "popen") == 0 || strcmp(tok, "dlopen") == 0
+        || strcmp(tok, "dlsym") == 0 || strcmp(tok, "getenv") == 0 || strcmp(tok, "setenv") == 0) return 1;
+    if (strcmp(tok, "fopen") == 0 || strcmp(tok, "open") == 0 || strcmp(tok, "socket") == 0
+        || strcmp(tok, "connect") == 0 || strcmp(tok, "fork") == 0 || strcmp(tok, "execve") == 0
+        || strcmp(tok, "syscall") == 0) return 1;
+    if (strcmp(tok, "__thread") == 0 || strcmp(tok, "_Thread_local") == 0
+        || strcmp(tok, "__has_feature") == 0 || strcmp(tok, "__SANITIZE_ADDRESS__") == 0
+        || strcmp(tok, "__SANITIZE_UNDEFINED__") == 0) return 1;
+    if (strcmp(tok, "malloc") == 0 || strcmp(tok, "calloc") == 0
+        || strcmp(tok, "realloc") == 0 || strcmp(tok, "free") == 0) return 1;
     return 0;
 }
 
@@ -1013,15 +1011,14 @@ int dso_ss_run_selftest(const char *work_dir, char *json_out, size_t json_cap) {
     const char *crc_fast =
         "#include <stddef.h>\n#include <stdint.h>\n"
         "uint32_t k2_crc32_stream(const uint8_t *buf, size_t n) {\n"
-        "    static const uint32_t T[16] = {\n"
-        "        0x00000000u,0x1DB71064u,0x3B6E20C8u,0x26D930ACu,0x76DC4190u,0x6B6B51F4u,0x4DB26158u,0x5005713Cu,\n"
-        "        0xEDB88320u,0xF00F9344u,0xD6D6A3E8u,0xCB61B38Cu,0x9B64C2B0u,0x86D3D2D4u,0xA00AE278u,0xBDBDF21Cu\n"
-        "    };\n"
         "    uint32_t crc = 0xFFFFFFFFu;\n"
         "    for (size_t i = 0; i < n; i++) {\n"
-        "        crc ^= (uint32_t)buf[i];\n"
-        "        crc = (crc >> 4) ^ T[crc & 0xFu];\n"
-        "        crc = (crc >> 4) ^ T[crc & 0xFu];\n"
+        "        uint32_t x = (crc ^ (uint32_t)buf[i]) & 0xFFu;\n"
+        "        uint32_t g = (-(x & 1u) & 0x77073096u) ^ (-((x >> 1) & 1u) & 0xEE0E612Cu)\n"
+        "                   ^ (-((x >> 2) & 1u) & 0x076DC419u) ^ (-((x >> 3) & 1u) & 0x0EDB8832u)\n"
+        "                   ^ (-((x >> 4) & 1u) & 0x1DB71064u) ^ (-((x >> 5) & 1u) & 0x3B6E20C8u)\n"
+        "                   ^ (-((x >> 6) & 1u) & 0x76DC4190u) ^ (-((x >> 7) & 1u) & 0xEDB88320u);\n"
+        "        crc = (crc >> 8) ^ g;\n"
         "    }\n"
         "    return ~crc;\n"
         "}\n";

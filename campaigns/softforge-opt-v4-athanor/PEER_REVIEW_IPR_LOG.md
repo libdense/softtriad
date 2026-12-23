@@ -1,4 +1,4 @@
-# SoftForge-Opt v4 ("Athanor") — Stacked Peer Review & IPR Refinement Log
+# SoftForge-Opt v4 ("Athanor") - Stacked Peer Review & IPR Refinement Log
 
 ## Round-by-Round Iterative Prehistory Repositioning (`R0 -> R4`)
 

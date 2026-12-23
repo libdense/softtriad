@@ -55,9 +55,10 @@ def main():
         os.remove("bin/sf4_extracted_dags.hwm1")
     run(["clang-19", "-O3", "-emit-llvm", "-c", "bench/sf4_llvm_targets.c", "-o", "bin/sf4_targets_o3.bc"])
     run(["clang-19", "-O3", "-emit-llvm", "-c", "-Iinclude", "-Icapsules", "capsules/sf4_pqc_simd_port.c", "-o", "bin/sf4_pqc_o3.bc"])
-    softdeck_c = "/home/meganerd/Documents/github/SOFTSPACE-WORKING-BACKUP/libdense/libsoftdeck/src/softdeck.c"
-    softdeck_inc = "/home/meganerd/Documents/github/SOFTSPACE-WORKING-BACKUP/libdense/libsoftdeck/include"
-    if os.path.exists(softdeck_c):
+    libsoftdeck_dir = os.environ.get("LIBSOFTDECK_DIR", "")
+    softdeck_c = os.path.join(libsoftdeck_dir, "src", "softdeck.c") if libsoftdeck_dir else ""
+    softdeck_inc = os.path.join(libsoftdeck_dir, "include") if libsoftdeck_dir else ""
+    if softdeck_c and os.path.exists(softdeck_c):
         run(["clang-19", "-O3", "-emit-llvm", "-c", f"-I{softdeck_inc}", softdeck_c, "-o", "bin/sf4_softdeck_o3.bc"])
 
     ex_env = {"SF4_EXTRACT_OUT": "bin/sf4_extracted_dags.hwm1"}

@@ -232,13 +232,14 @@ static inline int sf_user_omp_tid(void) {
             StN5Frame frame;                                                                  \
             uint64_t my_n = iterations / (uint64_t)threads;                                   \
             if (tid == 0) my_n += iterations % (uint64_t)threads;                             \
-            uint64_t rng = 0x55E1F022ull ^ ((uint64_t)(tid + 1) * 0x9E3779B97F4A7C15ull);     \
             for (uint64_t it = 0; it < my_n; it++) {                                          \
+                uint64_t g_it = (uint64_t)tid + it * (uint64_t)threads;                       \
+                uint64_t rng = 0x55E1F022ull ^ (g_it * 0x9E3779B97F4A7C15ull);                \
                 uint64_t r = st_splitmix64(&rng);                                             \
                 uint32_t a = (uint32_t)(r & 0xFFFFFFFFu);                                     \
                 uint32_t b = (uint32_t)(r >> 32);                                             \
-                if ((it & 63u) == 0u) a &= 0xFFFFu;                                           \
-                if ((it & 127u) == 0u) b &= 0xFFFFu;                                          \
+                if ((g_it & 3u) == 0u) a &= 0xFFFFu;                                          \
+                if ((g_it & 7u) == 0u) b &= 0xFFFFu;                                          \
                 uint32_t ln = 0u, w = 0u;                                                     \
                 SfFaultCode f = sf_user_exec_n5(&cav, work, &frame, a, b, &ln, &w);           \
                 if ((it & 255u) == 0u || it + 1u == my_n) {                                   \

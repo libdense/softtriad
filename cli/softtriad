@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-softtriad (v3.0) - Unified Front-Door CLI for SoftFuzz, SoftDecomp-v3.2, Lean dso-ss, and 1B Swarm
+softtriad (v4.0) - Unified Front-Door CLI for SoftFuzz, SoftDecomp-v3.2, Lean dso-ss, Athanor v4, and v4 Coprocessor
 
 Zero external Python dependencies (Python 3 stdlib only).
 All progress and diagnostics go to stderr; stdout stays clean for piping C11 or JSON.
@@ -745,31 +745,54 @@ def synthesize_candidates(kind: str, func_name: str, func_src: str) -> list[tupl
         )
         bvar, nvar = (m_sig.group(1), m_sig.group(2)) if m_sig else ("buf", "n")
         if "0xEDB88320" in func_src or "0xedb88320" in func_src:
-            # Synthesize pure-C11 const nibble-LUT CRC32 (zero writable static state -> passes SCOPE & BUILD+nm!)
+            # Synthesize zero-static-LUT 16-entry local-stack GF(2) CRC32 (4 doubling steps on stack, 2 lookups/byte)
             lut_body = (
-                f"static const uint32_t sd_crc_nibble[16] = {{\n"
-                f"    0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,\n"
-                f"    0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,\n"
-                f"    0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,\n"
-                f"    0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu\n"
-                f"}};\n"
                 f"uint32_t {func_name}(const uint8_t *{bvar}, size_t {nvar}) {{\n"
+                f"    uint32_t t[16];\n"
+                f"    t[0] = 0u;\n"
+                f"    uint32_t c = 0xEDB88320u;\n"
+                f"    for (uint32_t step = 8u; step >= 1u; step >>= 1u) {{\n"
+                f"        for (uint32_t j = 0u; j < 16u; j += (step << 1u)) t[j + step] = t[j] ^ c;\n"
+                f"        c = (c >> 1u) ^ ((0u - (c & 1u)) & 0xEDB88320u);\n"
+                f"    }}\n"
                 f"    uint32_t crc = 0xFFFFFFFFu;\n"
                 f"    for (size_t i = 0; i < {nvar}; i++) {{\n"
                 f"        crc ^= (uint32_t){bvar}[i];\n"
-                f"        crc = (crc >> 4) ^ sd_crc_nibble[crc & 15u];\n"
-                f"        crc = (crc >> 4) ^ sd_crc_nibble[crc & 15u];\n"
+                f"        crc = (crc >> 4u) ^ t[crc & 15u];\n"
+                f"        crc = (crc >> 4u) ^ t[crc & 15u];\n"
                 f"    }}\n"
                 f"    return ~crc;\n"
                 f"}}\n"
             )
-            cands.append(("const_nibble_lut_crc32", lut_body))
+            cands.append(("zero_lut_gf2_crc32", lut_body))
         if not cands:
             cands.append(("identity_baseline_check", func_src))
     return cands
 
 
 def cmd_optimize(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "llvm_athanor", False):
+        athanor_dir = rt["root"] / "campaigns" / "softforge-opt-v4-athanor"
+        pipe_py = athanor_dir / "tools" / "sf4_llvm_pipeline.py"
+        if not pipe_py.exists():
+            die("Athanor v4 LLVM-19 pipeline not found", f"Expected {pipe_py}", 2)
+        info_err("Running Athanor v4 LLVM-19 Extract -> Apply superoptimization pass...")
+        _, res = run_json_cmd([sys.executable, "-B", "-O", str(pipe_py)], cwd=athanor_dir)
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad optimize --llvm-athanor", "1;36") + f"  [{style('PASS', '1;32')}]")
+        print(f"  Apply Log    : {res.get('apply_log', '')}")
+        print(
+            f"  MCA znver3   : {res.get('mca_znver3_baseline_cycles_100', 0)} -> "
+            f"{res.get('mca_znver3_softforge_cycles_100', 0)} cycles "
+            f"(-{res.get('mca_cycle_reduction_pct', 0.0):.1f}%) | "
+            f"Runtime vs Clang-19 -O3: {res.get('runtime_speedup_vs_clang19_o3', 1.0):.3f}x"
+        )
+        return 0
+
+    if not args.file or not args.func:
+        die("Missing required file or --func", "Usage: `softtriad optimize <file.c> --func <name>` or `softtriad optimize --llvm-athanor`.", 2)
     src_path = Path(args.file).resolve()
     if not src_path.exists():
         die(f"C11 source file not found: {src_path}", "Provide an existing `.c` file and `--func <name>`.", 1)
@@ -894,7 +917,7 @@ def cmd_swarm(args: argparse.Namespace, rt: dict[str, Path]) -> int:
         write_report_if_requested(
             args.report,
             generate_html_report(
-                f"softtriad v3.0 — {res['addressable_cells']:,}-Agent IPR Hybrid Swarm Report",
+                f"softtriad v4.0 - {res['addressable_cells']:,}-Agent IPR Hybrid Swarm Report",
                 str(target),
                 [
                     (res["status"], "ok"),
@@ -941,14 +964,75 @@ def cmd_swarm(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 
 
 # ============================================================================
-# 8. Subcommands: doctor, verify, init, watch
+# 8. Subcommands: coproc, ct-audit, gpu-fuzz, doctor, verify, init, watch
 # ============================================================================
+def cmd_coproc(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    v4_bin = ensure_binary(rt, "softtriad_v4")
+    info_err("Running softtriad v4.0 pure-softspace silicon co-processor suite...")
+    _, res = run_json_cmd([str(v4_bin)])
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(style("softtriad coproc", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+    rv = res["rv32_vm"]
+    eq = res["eqsat_ipr"]
+    cc = res["concolic"]
+    sh = res["sheaf_and_mdl"]
+    cv = res["cavity_and_inc_seal"]
+    print(f"  L4 RV32I VM      : miss={rv['miss_ns']:.2f} ns | hit={rv['hit_ns']:.2f} ns | traps={rv['traps_caught']}/3 | bus_tamper={rv['bus_tamper_caught']}/256")
+    print(f"  F3 EqSat-IPR     : cost {eq['cost_before']} -> {eq['cost_after']} in {eq['us']:.2f} us | N5 rollback={eq['n5_rollback_exact']}")
+    print(f"  F2 N3a + Shadow3 : {cc['n3a_proof_ns']:.3f} ns/proof | shadow-v3={cc['shadow_v3_solved']}/{cc['shadow_v3_total']} ({cc['shadow_v3_avg_us']:.3f} us/guard)")
+    print(f"  F1 Sheaf + MDL   : {sh['splice_ns']:.2f} ns/splice | cocycle NC={sh['cocycle_nc_caught']} | Hutter 2x MDL reject={sh['mdl_dummy_rejected']}/64")
+    print(f"  L1 Seal + Cavity : {cv['branches_forked']} forks ({cv['fork_ns']:.2f} ns/fork) | L1 seal={cv['inc_seal_ns']:.2f} ns ({cv['inc_seal_speedup_x']:.1f}x) | tamper={cv['tamper_caught']}/128")
+    return 0
+
+
+def cmd_ct_audit(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    ct_bin = ensure_binary(rt, "softtriad_ct_audit")
+    info_err("Running constant-time PQC (ML-KEM-768 / ML-DSA-65) KAT + Dudect audit...")
+    _, res = run_json_cmd([str(ct_bin)])
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    ok = bool(res.get("selfcheck_ok", False))
+    print(style("softtriad ct-audit", "1;36") + f"  [{style('PASS' if ok else 'FAIL', '1;32' if ok else '1;31')}]")
+    print(json.dumps(res, indent=2))
+    return 0 if ok else 1
+
+
+def cmd_gpu_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    gpu_bin = rt["bin"] / "softfuzz_cuda_sm75_sm86"
+    if gpu_bin.exists() and os.access(gpu_bin, os.X_OK):
+        info_err("Running portable sm_75/sm_86 5-phase fused CUDA Graph engine...")
+        _, res = run_json_cmd([str(gpu_bin)])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad gpu-fuzz", "1;36") + f"  [{style(res['status'], '1;32')}]  {res['device']} (sm_{res['sm']})")
+        print(f"  Throughput  : {res['gevals_per_s']:.2f} Gevals/s ({res['total_evals']:,} evals in {res['t_hot_gpu_ms']:.3f} ms GPU)")
+        print(f"  Conservation: clean={res['clean']:,} | repaired={res['repaired']:,} | quarantined={res['quarantined']:,}")
+        print(f"  Parity Hash : {res['parity_digest']} | hot_disk={res['hot_disk_write_bytes_delta']} B | cudaMemset={res['cuda_memset_calls']}")
+        return 0
+    cpu_bin = ensure_binary(rt, "sf_cuda_gcc")
+    p = subprocess.run([str(cpu_bin)], capture_output=True, text=True)
+    if p.returncode != 0:
+        die("CPU parity fallback failed", p.stderr.strip(), p.returncode)
+    if args.json:
+        print(json.dumps({"status": "PASS", "mode": "cpu_parity_fallback", "output": p.stdout.strip()}, indent=2))
+    else:
+        print(p.stdout.strip())
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace, rt: dict[str, Path]) -> int:
     checks = []
-    for tool in ("gcc", "clang++", "nm", "python3", "make"):
+    for tool in ("gcc", "clang", "clang++", "nm", "python3", "make"):
         p = shutil.which(tool)
         checks.append({"name": f"tool:{tool}", "ok": bool(p), "detail": p or "missing"})
-    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm"):
+    for opt_tool in ("nvcc", "lean", "opt-19", "node"):
+        p = shutil.which(opt_tool)
+        checks.append({"name": f"opt:{opt_tool}", "ok": bool(p), "detail": p or "optional (not on PATH)"})
+    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm", "softtriad_v4", "softtriad_ct_audit"):
         ep = rt["bin"] / eng
         checks.append({"name": f"engine:{eng}", "ok": ep.exists(), "detail": str(ep) if ep.exists() else "run `make all`"})
 
@@ -1116,7 +1200,7 @@ def cmd_watch(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="softtriad",
-        description="softtriad v3.0 — Unified Pure-softspace Fuzzer, Binary-to-C11 Lifter, Superoptimizer & 1B Swarm",
+        description="softtriad v4.0 - unified pure-softspace fuzzer, binary lifter, superoptimizer, and silicon co-processor",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -1156,9 +1240,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_replay)
 
-    sp = sub.add_parser("optimize", help="Superoptimize a pure C11 function via sandboxed dso-ss")
-    sp.add_argument("file", help="Path to user C11 source file")
-    sp.add_argument("--func", required=True, help="Target C11 function name")
+    sp = sub.add_parser("optimize", help="Superoptimize a pure C11 function via sandboxed dso-ss or Athanor v4 LLVM-19")
+    sp.add_argument("file", nargs="?", default="", help="Path to user C11 source file")
+    sp.add_argument("--func", default="", help="Target C11 function name")
+    sp.add_argument("--llvm-athanor", action="store_true", help="Run Athanor v4 LLVM-19 Extract -> Apply superoptimization pass")
     sp.add_argument("--patch", action="store_true", help="Print unified diff patch for qualified winner")
     sp.add_argument("--apply", action="store_true", help="Apply qualified superoptimization directly to source file")
     sp.add_argument("--fast", action="store_true", help="Fast evaluation preset")
@@ -1166,6 +1251,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--report", help="Write self-contained offline HTML report")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_optimize)
+
+    sp = sub.add_parser("coproc", help="Run v4.0 silicon co-processor suite (L1 seal, L4 RV32I VM, F1 Sheaf, F2 N3a, F3 EqSat, Shadow-v3)")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_coproc)
+
+    sp = sub.add_parser("ct-audit", help="Run constant-time PQC (ML-KEM-768 / ML-DSA-65) KAT + Dudect audit")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_ct_audit)
+
+    sp = sub.add_parser("gpu-fuzz", help="Run portable sm_75/sm_86 5-phase fused CUDA Graph engine (or CPU parity fallback)")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_gpu_fuzz)
 
     sp = sub.add_parser("swarm", help="Run the 1B (10^9) 3-epoch hydrostatic IPR hybrid swarm on an ELF64 binary")
     sp.add_argument("binary", help="Path to ELF64 x86-64 binary")

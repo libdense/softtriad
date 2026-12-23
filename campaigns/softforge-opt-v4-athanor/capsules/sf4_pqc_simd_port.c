@@ -32,53 +32,51 @@ typedef struct {
     uint8_t  buf[200];
 } Sf4KeccakCtx;
 
-static const uint64_t SF4_KECCAK_RC[24] = {
-    0x0000000000000001ULL, 0x0000000000008082ULL, 0x800000000000808aULL,
-    0x8000000080008000ULL, 0x000000000000808bULL, 0x0000000080000001ULL,
-    0x8000000080008081ULL, 0x8000000000008009ULL, 0x000000000000008aULL,
-    0x0000000000000088ULL, 0x0000000080008009ULL, 0x000000008000000aULL,
-    0x000000008000808bULL, 0x800000000000008bULL, 0x8000000000008089ULL,
-    0x8000000000008003ULL, 0x8000000000008002ULL, 0x8000000000000080ULL,
-    0x000000000000800aULL, 0x800000008000000aULL, 0x8000000080008081ULL,
-    0x8000000000008080ULL, 0x0000000080000001ULL, 0x8000000080008008ULL
-};
-
-static const uint32_t SF4_KECCAK_RHO[24] = {
-     1,  3,  6, 10, 15, 21, 28, 36, 45, 55,  2, 14,
-    27, 41, 56,  8, 25, 43, 62, 18, 39, 61, 20, 44
-};
-
-static const uint32_t SF4_KECCAK_PI[24] = {
-    10,  7, 11, 17, 18,  3,  5, 16,  8, 21, 24,  4,
-    15, 23, 19, 13, 12,  2, 20, 14, 22,  9,  6,  1
-};
-
 static inline uint64_t sf4_krotl(uint64_t x, uint32_t r) {
     return (x << r) | (x >> (64u - r));
 }
 
-static void sf4_keccak_f1600(uint64_t st[25]) {
+static inline uint64_t sf4_keccak_rc_alg(uint32_t rnd) {
+    uint8_t lfsr = 0x01u;
+    uint64_t rc = 0ULL;
+    for (uint32_t r = 0u; r <= rnd; ++r) {
+        rc = 0ULL;
+        for (uint32_t j = 0u; j < 7u; ++j) {
+            uint8_t bit = (uint8_t)(lfsr & 1u);
+            uint8_t hi = (uint8_t)(lfsr & 0x80u);
+            lfsr = (uint8_t)((lfsr << 1) ^ (hi ? 0x71u : 0u));
+            if (bit) rc |= (1ULL << ((1u << j) - 1u));
+        }
+    }
+    return rc;
+}
+
+static void sf4_keccak_f1600(uint64_t *st) {
     uint64_t bc[5];
-    for (int round = 0; round < 24; ++round) {
+    for (uint32_t round = 0u; round < 24u; ++round) {
         for (int i = 0; i < 5; ++i)
             bc[i] = st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
         for (int i = 0; i < 5; ++i) {
             uint64_t t = bc[(i + 4) % 5] ^ sf4_krotl(bc[(i + 1) % 5], 1u);
             for (int j = 0; j < 25; j += 5) st[j + i] ^= t;
         }
+        uint32_t px = 1u, py = 0u;
         uint64_t t = st[1];
-        for (int i = 0; i < 24; ++i) {
-            uint32_t j = SF4_KECCAK_PI[i];
+        for (uint32_t i = 0u; i < 24u; ++i) {
+            uint32_t sh = (((i + 1u) * (i + 2u)) / 2u) & 63u;
+            uint32_t nx = py, ny = (2u * px + 3u * py) % 5u;
+            uint32_t j = ny * 5u + nx;
             bc[0] = st[j];
-            st[j] = sf4_krotl(t, SF4_KECCAK_RHO[i]);
+            st[j] = sf4_krotl(t, sh);
             t = bc[0];
+            px = nx; py = ny;
         }
         for (int j = 0; j < 25; j += 5) {
             for (int i = 0; i < 5; ++i) bc[i] = st[j + i];
             for (int i = 0; i < 5; ++i)
                 st[j + i] ^= (~bc[(i + 1) % 5]) & bc[(i + 2) % 5];
         }
-        st[0] ^= SF4_KECCAK_RC[round];
+        st[0] ^= sf4_keccak_rc_alg(round);
     }
 }
 
@@ -167,16 +165,35 @@ static void sf4_shake256(uint8_t *out, size_t outlen, const uint8_t *in, size_t 
 #define SF4_KEM_F_INV 1441    /* 128^-1 * 2^32 mod 3329 */
 #define SF4_KEM_R2    1353    /* 2^32 mod 3329 */
 
-static const int16_t SF4_KEM_ZETAS[128] = {
-    -1044,  -758,  -359, -1517,  1493,  1422,   287,   202,  -171,   622,  1577,   182,   962, -1202, -1474,  1468,
-      573, -1325,   264,   383,  -829,  1458, -1602,  -130,  -681,  1017,   732,   608, -1542,   411,  -205, -1571,
-     1223,   652,  -552,  1015, -1293,  1491,  -282, -1544,   516,    -8,  -320,  -666, -1618, -1162,   126,  1469,
-     -853,   -90,  -271,   830,   107, -1421,  -247,  -951,  -398,   961, -1508,  -725,   448, -1065,   677, -1275,
-    -1103,   430,   555,   843, -1251,   871,  1550,   105,   422,   587,   177,  -235,  -291,  -460,  1574,  1653,
-     -246,   778,  1159,  -147,  -777,  1483,  -602,  1119, -1590,   644,  -872,   349,   418,   329,  -156,   -75,
-      817,  1097,   603,   610,  1322, -1285, -1465,   384, -1215,  -136,  1218, -1335,  -874,   220, -1187, -1659,
-    -1185, -1530, -1278,   794, -1510,  -854,  -870,   478,  -108,  -308,   996,   991,   958, -1460,  1522,  1628
-};
+static inline int16_t sf4_kem_zeta_alg(unsigned int k) {
+    /* Exact Mont(17^{bitrev7(k)} mod 3329) = signed((17^{bitrev7(k)} * 2^16) mod 3329), zero LUT, zero div */
+    uint32_t br = 0u;
+    for (int b = 0; b < 7; ++b) br = (br << 1) | ((k >> b) & 1u);
+    /* Start from 1 in Montgomery domain: R mod 3329 = 65536 mod 3329 = 2285 -> signed -1044 */
+    /* Generator 17 in Montgomery domain: (17 * 65536) mod 3329 = 17*2285 mod 3329 = 2226 -> signed -1103 */
+    int32_t acc = -1044;
+    int32_t base = -1103;
+    for (int b = 0; b < 7; ++b) {
+        int32_t prod_a = acc * base;
+        int16_t t_a = (int16_t)((int16_t)prod_a * (int16_t)SF4_KEM_QINV);
+        int32_t mul_a = (prod_a - (int32_t)t_a * SF4_KEM_Q) >> 16;
+        int32_t mask = -(int32_t)((br >> b) & 1u);
+        acc = (mul_a & mask) | (acc & ~mask);
+        int32_t prod_b = base * base;
+        int16_t t_b = (int16_t)((int16_t)prod_b * (int16_t)SF4_KEM_QINV);
+        base = (prod_b - (int32_t)t_b * SF4_KEM_Q) >> 16;
+    }
+    /* Reduce acc into (-q/2, q/2] = [-1664, 1664] in constant time */
+    int16_t hi = (int16_t)(((int32_t)acc * 20159) >> 16);
+    int16_t qk = (int16_t)(((int32_t)hi + 512) >> 10);
+    int32_t r = acc - (int32_t)qk * SF4_KEM_Q;
+    int32_t gt = (1664 - r) >> 31;
+    r -= (SF4_KEM_Q & gt);
+    int32_t lt = (r + 1664) >> 31;
+    r += (SF4_KEM_Q & lt);
+    return (int16_t)r;
+}
+#define SF4_KEM_ZETAS(idx) (sf4_kem_zeta_alg((unsigned int)(idx)))
 
 static inline int16_t sf4_kem_mont_reduce(int32_t a) {
     int16_t t = (int16_t)((int16_t)a * (int16_t)SF4_KEM_QINV);
@@ -217,7 +234,7 @@ void sf4_kem_ntt_scalar(int16_t r[256]) {
     unsigned int k = 1u;
     for (unsigned int len = 128u; len >= 2u; len >>= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int16_t zeta = SF4_KEM_ZETAS[k++];
+            int16_t zeta = SF4_KEM_ZETAS(k++);
             for (unsigned int j = start; j < start + len; ++j) {
                 int16_t t = sf4_kem_fqmul(zeta, r[j + len]);
                 r[j + len] = (int16_t)(r[j] - t);
@@ -231,7 +248,7 @@ void sf4_kem_invntt_scalar(int16_t r[256]) {
     unsigned int k = 127u;
     for (unsigned int len = 2u; len <= 128u; len <<= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int16_t zeta = SF4_KEM_ZETAS[k--];
+            int16_t zeta = SF4_KEM_ZETAS(k--);
             for (unsigned int j = start; j < start + len; ++j) {
                 int16_t t = r[j];
                 r[j] = sf4_kem_barrett_one((int16_t)(t + r[j + len]));
@@ -250,7 +267,7 @@ void sf4_kem_barrett_scalar(int16_t r[256]) {
 
 void sf4_kem_basemul_acc_scalar(int16_t r[256], const int16_t a[256], const int16_t b[256]) {
     for (unsigned int i = 0u; i < 64u; ++i) {
-        int16_t z = SF4_KEM_ZETAS[64u + i];
+        int16_t z = SF4_KEM_ZETAS(64u + i);
         unsigned int o0 = 4u * i;
         int16_t t0 = sf4_kem_fqmul(a[o0 + 1u], b[o0 + 1u]);
         t0 = sf4_kem_fqmul(t0, z);
@@ -303,7 +320,7 @@ void sf4_kem_ntt_simd(int16_t r[256]) {
     /* Layers 1..4: len = 128, 64, 32, 16 (straight 16-wide AVX2 butterflies) */
     for (unsigned int len = 128u; len >= 16u; len >>= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            __m256i vz = _mm256_set1_epi16(SF4_KEM_ZETAS[k++]);
+            __m256i vz = _mm256_set1_epi16(SF4_KEM_ZETAS(k++));
             for (unsigned int j = start; j < start + len; j += 16u) {
                 __m256i a = _mm256_loadu_si256((const __m256i *)(r + j));
                 __m256i b = _mm256_loadu_si256((const __m256i *)(r + j + len));
@@ -315,8 +332,8 @@ void sf4_kem_ntt_simd(int16_t r[256]) {
     }
     /* Layer 5: len = 8 — two 16-element vectors processed in-register! */
     for (unsigned int start = 0u; start < 256u; start += 32u) {
-        int16_t z0 = SF4_KEM_ZETAS[k++];
-        int16_t z1 = SF4_KEM_ZETAS[k++];
+        int16_t z0 = SF4_KEM_ZETAS(k++);
+        int16_t z1 = SF4_KEM_ZETAS(k++);
         __m256i vz = _mm256_set_epi16(z1,z1,z1,z1,z1,z1,z1,z1, z0,z0,z0,z0,z0,z0,z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(r + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(r + start + 16u));
@@ -330,10 +347,10 @@ void sf4_kem_ntt_simd(int16_t r[256]) {
     }
     /* Layer 6: len = 4 — in-register unpack64 butterflies */
     for (unsigned int start = 0u; start < 256u; start += 32u) {
-        int16_t z0 = SF4_KEM_ZETAS[k++];
-        int16_t z1 = SF4_KEM_ZETAS[k++];
-        int16_t z2 = SF4_KEM_ZETAS[k++];
-        int16_t z3 = SF4_KEM_ZETAS[k++];
+        int16_t z0 = SF4_KEM_ZETAS(k++);
+        int16_t z1 = SF4_KEM_ZETAS(k++);
+        int16_t z2 = SF4_KEM_ZETAS(k++);
+        int16_t z3 = SF4_KEM_ZETAS(k++);
         __m256i vz = _mm256_set_epi16(z3,z3,z3,z3, z1,z1,z1,z1, z2,z2,z2,z2, z0,z0,z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(r + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(r + start + 16u));
@@ -347,10 +364,10 @@ void sf4_kem_ntt_simd(int16_t r[256]) {
     }
     /* Layer 7: len = 2 — in-register unpack32 butterflies */
     for (unsigned int start = 0u; start < 256u; start += 32u) {
-        int16_t z0 = SF4_KEM_ZETAS[k++], z1 = SF4_KEM_ZETAS[k++];
-        int16_t z2 = SF4_KEM_ZETAS[k++], z3 = SF4_KEM_ZETAS[k++];
-        int16_t z4 = SF4_KEM_ZETAS[k++], z5 = SF4_KEM_ZETAS[k++];
-        int16_t z6 = SF4_KEM_ZETAS[k++], z7 = SF4_KEM_ZETAS[k++];
+        int16_t z0 = SF4_KEM_ZETAS(k++), z1 = SF4_KEM_ZETAS(k++);
+        int16_t z2 = SF4_KEM_ZETAS(k++), z3 = SF4_KEM_ZETAS(k++);
+        int16_t z4 = SF4_KEM_ZETAS(k++), z5 = SF4_KEM_ZETAS(k++);
+        int16_t z6 = SF4_KEM_ZETAS(k++), z7 = SF4_KEM_ZETAS(k++);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(r + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(r + start + 16u));
         /* Permute within 128-bit lanes via 32-bit shuffles: even dwords -> a, odd dwords -> b */
@@ -373,10 +390,10 @@ void sf4_kem_invntt_simd(int16_t r[256]) {
     unsigned int k = 127u;
     /* Layer 1: len = 2 */
     for (unsigned int start = 0u; start < 256u; start += 32u) {
-        int16_t z0 = SF4_KEM_ZETAS[k--], z1 = SF4_KEM_ZETAS[k--];
-        int16_t z2 = SF4_KEM_ZETAS[k--], z3 = SF4_KEM_ZETAS[k--];
-        int16_t z4 = SF4_KEM_ZETAS[k--], z5 = SF4_KEM_ZETAS[k--];
-        int16_t z6 = SF4_KEM_ZETAS[k--], z7 = SF4_KEM_ZETAS[k--];
+        int16_t z0 = SF4_KEM_ZETAS(k--), z1 = SF4_KEM_ZETAS(k--);
+        int16_t z2 = SF4_KEM_ZETAS(k--), z3 = SF4_KEM_ZETAS(k--);
+        int16_t z4 = SF4_KEM_ZETAS(k--), z5 = SF4_KEM_ZETAS(k--);
+        int16_t z6 = SF4_KEM_ZETAS(k--), z7 = SF4_KEM_ZETAS(k--);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(r + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(r + start + 16u));
         __m256i u0 = _mm256_shuffle_epi32(v0, 0xD8);
@@ -393,8 +410,8 @@ void sf4_kem_invntt_simd(int16_t r[256]) {
     }
     /* Layer 2: len = 4 */
     for (unsigned int start = 0u; start < 256u; start += 32u) {
-        int16_t z0 = SF4_KEM_ZETAS[k--], z1 = SF4_KEM_ZETAS[k--];
-        int16_t z2 = SF4_KEM_ZETAS[k--], z3 = SF4_KEM_ZETAS[k--];
+        int16_t z0 = SF4_KEM_ZETAS(k--), z1 = SF4_KEM_ZETAS(k--);
+        int16_t z2 = SF4_KEM_ZETAS(k--), z3 = SF4_KEM_ZETAS(k--);
         __m256i vz = _mm256_set_epi16(z3,z3,z3,z3, z1,z1,z1,z1, z2,z2,z2,z2, z0,z0,z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(r + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(r + start + 16u));
@@ -407,7 +424,7 @@ void sf4_kem_invntt_simd(int16_t r[256]) {
     }
     /* Layer 3: len = 8 */
     for (unsigned int start = 0u; start < 256u; start += 32u) {
-        int16_t z0 = SF4_KEM_ZETAS[k--], z1 = SF4_KEM_ZETAS[k--];
+        int16_t z0 = SF4_KEM_ZETAS(k--), z1 = SF4_KEM_ZETAS(k--);
         __m256i vz = _mm256_set_epi16(z1,z1,z1,z1,z1,z1,z1,z1, z0,z0,z0,z0,z0,z0,z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(r + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(r + start + 16u));
@@ -421,7 +438,7 @@ void sf4_kem_invntt_simd(int16_t r[256]) {
     /* Layers 4..7: len = 16, 32, 64, 128 */
     for (unsigned int len = 16u; len <= 128u; len <<= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            __m256i vz = _mm256_set1_epi16(SF4_KEM_ZETAS[k--]);
+            __m256i vz = _mm256_set1_epi16(SF4_KEM_ZETAS(k--));
             for (unsigned int j = start; j < start + len; j += 16u) {
                 __m256i a = _mm256_loadu_si256((const __m256i *)(r + j));
                 __m256i b = _mm256_loadu_si256((const __m256i *)(r + j + len));
@@ -459,10 +476,10 @@ void sf4_kem_basemul_acc_simd(int16_t r[256], const int16_t a[256], const int16_
         __m256i a1 = _mm256_unpackhi_epi64(av0, av1); /* odd elems */
         __m256i b0 = _mm256_unpacklo_epi64(bv0, bv1);
         __m256i b1 = _mm256_unpackhi_epi64(bv0, bv1);
-        int16_t z0 = SF4_KEM_ZETAS[64u + i + 0u], z1 = SF4_KEM_ZETAS[64u + i + 1u];
-        int16_t z2 = SF4_KEM_ZETAS[64u + i + 2u], z3 = SF4_KEM_ZETAS[64u + i + 3u];
-        int16_t z4 = SF4_KEM_ZETAS[64u + i + 4u], z5 = SF4_KEM_ZETAS[64u + i + 5u];
-        int16_t z6 = SF4_KEM_ZETAS[64u + i + 6u], z7 = SF4_KEM_ZETAS[64u + i + 7u];
+        int16_t z0 = SF4_KEM_ZETAS(64u + i + 0u), z1 = SF4_KEM_ZETAS(64u + i + 1u);
+        int16_t z2 = SF4_KEM_ZETAS(64u + i + 2u), z3 = SF4_KEM_ZETAS(64u + i + 3u);
+        int16_t z4 = SF4_KEM_ZETAS(64u + i + 4u), z5 = SF4_KEM_ZETAS(64u + i + 5u);
+        int16_t z6 = SF4_KEM_ZETAS(64u + i + 6u), z7 = SF4_KEM_ZETAS(64u + i + 7u);
         __m256i vz = _mm256_setr_epi16(
             z0, (int16_t)(-z0), z1, (int16_t)(-z1), z4, (int16_t)(-z4), z5, (int16_t)(-z5),
             z2, (int16_t)(-z2), z3, (int16_t)(-z3), z6, (int16_t)(-z6), z7, (int16_t)(-z7)
@@ -514,7 +531,7 @@ void sf4_kem_ntt_simd(int16_t r[256]) {
     /* Layers 1..5: len = 128, 64, 32, 16, 8 (straight 8-wide NEON butterflies) */
     for (unsigned int len = 128u; len >= 8u; len >>= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int16x8_t vz = vdupq_n_s16(SF4_KEM_ZETAS[k++]);
+            int16x8_t vz = vdupq_n_s16(SF4_KEM_ZETAS(k++));
             for (unsigned int j = start; j < start + len; j += 8u) {
                 int16x8_t a = vld1q_s16(r + j);
                 int16x8_t b = vld1q_s16(r + j + len);
@@ -526,7 +543,7 @@ void sf4_kem_ntt_simd(int16_t r[256]) {
     }
     /* Layer 6: len = 4 — in-register NEON 64-bit transpose */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int16_t z0 = SF4_KEM_ZETAS[k++], z1 = SF4_KEM_ZETAS[k++];
+        int16_t z0 = SF4_KEM_ZETAS(k++), z1 = SF4_KEM_ZETAS(k++);
         int16x8_t vz = vcombine_s16(vdup_n_s16(z0), vdup_n_s16(z1));
         int16x8_t v0 = vld1q_s16(r + start);
         int16x8_t v1 = vld1q_s16(r + start + 8u);
@@ -540,8 +557,8 @@ void sf4_kem_ntt_simd(int16_t r[256]) {
     }
     /* Layer 7: len = 2 — in-register NEON 32-bit unzip/zip */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int16_t z0 = SF4_KEM_ZETAS[k++], z1 = SF4_KEM_ZETAS[k++];
-        int16_t z2 = SF4_KEM_ZETAS[k++], z3 = SF4_KEM_ZETAS[k++];
+        int16_t z0 = SF4_KEM_ZETAS(k++), z1 = SF4_KEM_ZETAS(k++);
+        int16_t z2 = SF4_KEM_ZETAS(k++), z3 = SF4_KEM_ZETAS(k++);
         int16_t zarr[8] = { z0, z0, z1, z1, z2, z2, z3, z3 };
         int16x8_t vz = vld1q_s16(zarr);
         int32x4_t v0 = vreinterpretq_s32_s16(vld1q_s16(r + start));
@@ -560,8 +577,8 @@ void sf4_kem_invntt_simd(int16_t r[256]) {
     unsigned int k = 127u;
     /* Layer 1: len = 2 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int16_t z0 = SF4_KEM_ZETAS[k--], z1 = SF4_KEM_ZETAS[k--];
-        int16_t z2 = SF4_KEM_ZETAS[k--], z3 = SF4_KEM_ZETAS[k--];
+        int16_t z0 = SF4_KEM_ZETAS(k--), z1 = SF4_KEM_ZETAS(k--);
+        int16_t z2 = SF4_KEM_ZETAS(k--), z3 = SF4_KEM_ZETAS(k--);
         int16_t zarr[8] = { z0, z0, z1, z1, z2, z2, z3, z3 };
         int16x8_t vz = vld1q_s16(zarr);
         int32x4_t v0 = vreinterpretq_s32_s16(vld1q_s16(r + start));
@@ -575,7 +592,7 @@ void sf4_kem_invntt_simd(int16_t r[256]) {
     }
     /* Layer 2: len = 4 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int16_t z0 = SF4_KEM_ZETAS[k--], z1 = SF4_KEM_ZETAS[k--];
+        int16_t z0 = SF4_KEM_ZETAS(k--), z1 = SF4_KEM_ZETAS(k--);
         int16x8_t vz = vcombine_s16(vdup_n_s16(z0), vdup_n_s16(z1));
         int16x8_t v0 = vld1q_s16(r + start);
         int16x8_t v1 = vld1q_s16(r + start + 8u);
@@ -589,7 +606,7 @@ void sf4_kem_invntt_simd(int16_t r[256]) {
     /* Layers 3..7: len = 8, 16, 32, 64, 128 */
     for (unsigned int len = 8u; len <= 128u; len <<= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int16x8_t vz = vdupq_n_s16(SF4_KEM_ZETAS[k--]);
+            int16x8_t vz = vdupq_n_s16(SF4_KEM_ZETAS(k--));
             for (unsigned int j = start; j < start + len; j += 8u) {
                 int16x8_t a = vld1q_s16(r + j);
                 int16x8_t b = vld1q_s16(r + j + len);
@@ -610,8 +627,8 @@ void sf4_kem_basemul_acc_simd(int16_t r[256], const int16_t a[256], const int16_
         int16x8x2_t av = vld2q_s16(a + o);
         int16x8x2_t bv = vld2q_s16(b + o);
         int16x8x2_t rv = vld2q_s16(r + o);
-        int16_t z0 = SF4_KEM_ZETAS[64u + i + 0u], z1 = SF4_KEM_ZETAS[64u + i + 1u];
-        int16_t z2 = SF4_KEM_ZETAS[64u + i + 2u], z3 = SF4_KEM_ZETAS[64u + i + 3u];
+        int16_t z0 = SF4_KEM_ZETAS(64u + i + 0u), z1 = SF4_KEM_ZETAS(64u + i + 1u);
+        int16_t z2 = SF4_KEM_ZETAS(64u + i + 2u), z3 = SF4_KEM_ZETAS(64u + i + 3u);
         int16_t zarr[8] = {
             z0, (int16_t)(-z0), z1, (int16_t)(-z1),
             z2, (int16_t)(-z2), z3, (int16_t)(-z3)
@@ -654,7 +671,7 @@ static inline int16_t sf4_kem_decompress(uint32_t y, uint32_t d) {
 }
 
 /* FIPS 203 Algorithm 7: SampleNTT on public seed rho || j || i */
-static void sf4_kem_sample_ntt(int16_t a[256], const uint8_t rho[32], uint8_t j_idx, uint8_t i_idx) {
+static void sf4_kem_sample_ntt(int16_t *a, const uint8_t *rho, uint8_t j_idx, uint8_t i_idx) {
     uint8_t seed[34];
     memcpy(seed, rho, 32u);
     seed[32] = j_idx;
@@ -678,7 +695,7 @@ static void sf4_kem_sample_ntt(int16_t a[256], const uint8_t rho[32], uint8_t j_
 }
 
 /* FIPS 203 Algorithm 8: SamplePolyCBD_2 */
-static void sf4_kem_sample_cbd2(int16_t r[256], const uint8_t sigma[32], uint8_t nonce) {
+static void sf4_kem_sample_cbd2(int16_t *r, const uint8_t *sigma, uint8_t nonce) {
     uint8_t in[33];
     uint8_t buf[128];
     memcpy(in, sigma, 32u);
@@ -698,7 +715,7 @@ static void sf4_kem_sample_cbd2(int16_t r[256], const uint8_t sigma[32], uint8_t
     }
 }
 
-static void sf4_kem_encode_12(uint8_t out[384], const int16_t a[256]) {
+static void sf4_kem_encode_12(uint8_t *out, const int16_t *a) {
     for (uint32_t i = 0u; i < 128u; ++i) {
         uint16_t t0 = (uint16_t)sf4_kem_csubq(a[2u * i]);
         uint16_t t1 = (uint16_t)sf4_kem_csubq(a[2u * i + 1u]);
@@ -708,7 +725,7 @@ static void sf4_kem_encode_12(uint8_t out[384], const int16_t a[256]) {
     }
 }
 
-static void sf4_kem_decode_12(int16_t r[256], const uint8_t in[384]) {
+static void sf4_kem_decode_12(int16_t *r, const uint8_t *in) {
     for (uint32_t i = 0u; i < 128u; ++i) {
         uint16_t t0 = (uint16_t)in[3u * i] | (uint16_t)((in[3u * i + 1u] & 0x0Fu) << 8);
         uint16_t t1 = (uint16_t)(in[3u * i + 1u] >> 4) | (uint16_t)((uint16_t)in[3u * i + 2u] << 4);
@@ -717,7 +734,7 @@ static void sf4_kem_decode_12(int16_t r[256], const uint8_t in[384]) {
     }
 }
 
-static void sf4_kem_encode_10(uint8_t out[320], const int16_t a[256]) {
+static void sf4_kem_encode_10(uint8_t *out, const int16_t *a) {
     for (uint32_t i = 0u; i < 64u; ++i) {
         uint32_t t0 = sf4_kem_compress(a[4u * i + 0u], 10u);
         uint32_t t1 = sf4_kem_compress(a[4u * i + 1u], 10u);
@@ -731,7 +748,7 @@ static void sf4_kem_encode_10(uint8_t out[320], const int16_t a[256]) {
     }
 }
 
-static void sf4_kem_decode_10(int16_t r[256], const uint8_t in[320]) {
+static void sf4_kem_decode_10(int16_t *r, const uint8_t *in) {
     for (uint32_t i = 0u; i < 64u; ++i) {
         uint32_t t0 = ((uint32_t)in[5u * i + 0u]) | (((uint32_t)in[5u * i + 1u] & 0x03u) << 8);
         uint32_t t1 = ((uint32_t)in[5u * i + 1u] >> 2) | (((uint32_t)in[5u * i + 2u] & 0x0Fu) << 6);
@@ -744,7 +761,7 @@ static void sf4_kem_decode_10(int16_t r[256], const uint8_t in[320]) {
     }
 }
 
-static void sf4_kem_encode_4(uint8_t out[128], const int16_t a[256]) {
+static void sf4_kem_encode_4(uint8_t *out, const int16_t *a) {
     for (uint32_t i = 0u; i < 128u; ++i) {
         uint32_t t0 = sf4_kem_compress(a[2u * i + 0u], 4u);
         uint32_t t1 = sf4_kem_compress(a[2u * i + 1u], 4u);
@@ -752,14 +769,14 @@ static void sf4_kem_encode_4(uint8_t out[128], const int16_t a[256]) {
     }
 }
 
-static void sf4_kem_decode_4(int16_t r[256], const uint8_t in[128]) {
+static void sf4_kem_decode_4(int16_t *r, const uint8_t *in) {
     for (uint32_t i = 0u; i < 128u; ++i) {
         r[2u * i + 0u] = sf4_kem_decompress((uint32_t)(in[i] & 0x0Fu), 4u);
         r[2u * i + 1u] = sf4_kem_decompress((uint32_t)(in[i] >> 4), 4u);
     }
 }
 
-static void sf4_kem_encode_1(uint8_t out[32], const int16_t a[256]) {
+static void sf4_kem_encode_1(uint8_t *out, const int16_t *a) {
     for (uint32_t i = 0u; i < 32u; ++i) {
         uint8_t b = 0u;
         for (uint32_t j = 0u; j < 8u; ++j) {
@@ -769,7 +786,7 @@ static void sf4_kem_encode_1(uint8_t out[32], const int16_t a[256]) {
     }
 }
 
-static void sf4_kem_decode_1(int16_t r[256], const uint8_t in[32]) {
+static void sf4_kem_decode_1(int16_t *r, const uint8_t *in) {
     for (uint32_t i = 0u; i < 32u; ++i) {
         for (uint32_t j = 0u; j < 8u; ++j) {
             r[8u * i + j] = sf4_kem_decompress((uint32_t)((in[i] >> j) & 1u), 1u);
@@ -777,17 +794,17 @@ static void sf4_kem_decode_1(int16_t r[256], const uint8_t in[32]) {
     }
 }
 
-static void sf4_kem_poly_tomont(int16_t r[256]) {
+static void sf4_kem_poly_tomont(int16_t *r) {
     for (uint32_t i = 0u; i < 256u; ++i) r[i] = sf4_kem_fqmul(r[i], SF4_KEM_R2);
 }
 
 static void sf4_kpke_encrypt(
-    uint8_t ct[SF4_MLKEM768_CT_BYTES],
-    const uint8_t ek[SF4_MLKEM768_EK_BYTES],
-    const uint8_t m[32],
-    const uint8_t rseed[32]
+    uint8_t *ct,
+    const uint8_t *ek,
+    const uint8_t *m,
+    const uint8_t *rseed
 ) {
-    int16_t t_hat[3][256], A_t[3][3][256], y[3][256], e1[3][256], e2[256], mu[256];
+    int16_t t_hat[3][256]; int16_t A_t[3][3][256]; int16_t y[3][256]; int16_t e1[3][256]; int16_t e2[256]; int16_t mu[256];
     for (uint32_t i = 0u; i < 3u; ++i) sf4_kem_decode_12(t_hat[i], ek + 384u * i);
     const uint8_t *rho = ek + 1152u;
     for (uint32_t i = 0u; i < 3u; ++i) {
@@ -985,40 +1002,34 @@ void sf4_mlkem768_decaps_leaky_nc(
 #define SF4_DSA_BETA    196        /* tau * eta = 49 * 4 */
 #define SF4_DSA_OMEGA   55
 
-static const int32_t SF4_DSA_ZETAS[256] = {
-     -4186625,     25847,  -2608894,   -518909,    237124,   -777960,   -876248,    466468,
-      1826347,   2353451,   -359251,  -2091905,   3119733,  -2884855,   3111497,   2680103,
-      2725464,   1024112,  -1079900,   3585928,   -549488,  -1119584,   2619752,  -2108549,
-     -2118186,  -3859737,  -1399561,  -3277672,   1757237,    -19422,   4010497,    280005,
-      2706023,     95776,   3077325,   3530437,  -1661693,  -3592148,  -2537516,   3915439,
-     -3861115,  -3043716,   3574422,  -2867647,   3539968,   -300467,   2348700,   -539299,
-     -1699267,  -1643818,   3505694,  -3821735,   3507263,  -2140649,  -1600420,   3699596,
-       811944,    531354,    954230,   3881043,   3900724,  -2556880,   2071892,  -2797779,
-     -3930395,  -1528703,  -3677745,  -3041255,  -1452451,   3475950,   2176455,  -1585221,
-     -1257611,   1939314,  -4083598,  -1000202,  -3190144,  -3157330,  -3632928,    126922,
-      3412210,   -983419,   2147896,   2715295,  -2967645,  -3693493,   -411027,  -2477047,
-      -671102,  -1228525,    -22981,  -1308169,   -381987,   1349076,   1852771,  -1430430,
-     -3343383,    264944,    508951,   3097992,     44288,  -1100098,    904516,   3958618,
-     -3724342,     -8578,   1653064,  -3249728,   2389356,   -210977,    759969,  -1316856,
-       189548,  -3553272,   3159746,  -1851402,  -2409325,   -177440,   1315589,   1341330,
-      1285669,  -1584928,   -812732,  -1439742,  -3019102,  -3881060,  -3628969,   3839961,
-      2091667,   3407706,   2316500,   3817976,  -3342478,   2244091,  -2446433,  -3562462,
-       266997,   2434439,  -1235728,   3513181,  -3520352,  -3759364,  -1197226,  -3193378,
-       900702,   1859098,    909542,    819034,    495491,  -1613174,    -43260,   -522500,
-      -655327,  -3122442,   2031748,   3207046,  -3556995,   -525098,   -768622,  -3595838,
-       342297,    286988,  -2437823,   4108315,   3437287,  -3342277,   1735879,    203044,
-      2842341,   2691481,  -2590150,   1265009,   4055324,   1247620,   2486353,   1595974,
-     -3767016,   1250494,   2635921,  -3548272,  -2994039,   1869119,   1903435,  -1050970,
-     -1333058,   1237275,  -3318210,  -1430225,   -451100,   1312455,   3306115,  -1962642,
-     -1279661,   1917081,  -2546312,  -1374803,   1500165,    777191,   2235880,   3406031,
-      -542412,  -2831860,  -1671176,  -1846953,  -2584293,  -3724270,    594136,  -3776993,
-     -2013608,   2432395,   2454455,   -164721,   1957272,   3369112,    185531,  -1207385,
-     -3183426,    162844,   1616392,   3014001,    810149,   1652634,  -3694233,  -1799107,
-     -3038916,   3523897,   3866901,    269760,   2213111,   -975884,   1717735,    472078,
-      -426683,   1723600,  -1803090,   1910376,  -1667432,  -1104333,   -260646,  -3833893,
-     -2939036,  -2235985,   -420899,  -2286327,    183443,   -976891,   1612842,  -3545687,
-      -554416,   3919660,    -48306,  -1362209,   3937738,   1400424,   -846154,   1976782
-};
+static inline int32_t sf4_dsa_zeta_alg(unsigned int k) {
+    if (k == 0u) return 0;
+    /* Exact Mont(1753^{bitrev8(k)} mod 8380417), zero LUT, zero div, constant time */
+    uint32_t br = 0u;
+    for (int b = 0; b < 8; ++b) br = (br << 1) | ((k >> b) & 1u);
+    /* R mod 8380417 = 4193792 -> signed -4186625; (1753 * 2^32) mod 8380417 = 2091667 */
+    int32_t acc = -4186625;
+    int32_t base = 2091667;
+    for (int b = 0; b < 8; ++b) {
+        int64_t pa = (int64_t)acc * (int64_t)base;
+        int32_t ta = (int32_t)((uint64_t)pa * 58728449ULL);
+        int32_t ma = (int32_t)((pa - (int64_t)ta * 8380417LL) >> 32);
+        int32_t mask = -(int32_t)((br >> b) & 1u);
+        acc = (ma & mask) | (acc & ~mask);
+        int64_t pb = (int64_t)base * (int64_t)base;
+        int32_t tb = (int32_t)((uint64_t)pb * 58728449ULL);
+        base = (int32_t)((pb - (int64_t)tb * 8380417LL) >> 32);
+    }
+    /* Reduce acc into (-q/2, q/2] = [-4190208, 4190208] in constant time */
+    int32_t q_est = (acc + (1 << 22)) >> 23;
+    int32_t r = acc - q_est * 8380417;
+    int32_t gt = (4190208 - r) >> 31;
+    r -= (8380417 & gt);
+    int32_t lt = (r + 4190208) >> 31;
+    r += (8380417 & lt);
+    return r;
+}
+#define SF4_DSA_ZETAS(idx) (sf4_dsa_zeta_alg((unsigned int)(idx)))
 
 static inline int32_t sf4_dsa_mont_reduce(int64_t a) {
     int32_t t = (int32_t)((uint32_t)a * (uint32_t)SF4_DSA_QINV);
@@ -1040,7 +1051,7 @@ void sf4_dsa_ntt_scalar(int32_t a[256]) {
     unsigned int k = 0u;
     for (unsigned int len = 128u; len >= 1u; len >>= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int32_t zeta = SF4_DSA_ZETAS[++k];
+            int32_t zeta = SF4_DSA_ZETAS(++k);
             for (unsigned int j = start; j < start + len; ++j) {
                 int32_t t = sf4_dsa_mont_reduce((int64_t)zeta * (int64_t)a[j + len]);
                 a[j + len] = a[j] - t;
@@ -1054,7 +1065,7 @@ void sf4_dsa_invntt_scalar(int32_t a[256]) {
     unsigned int k = 256u;
     for (unsigned int len = 1u; len < 256u; len <<= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int32_t zeta = -SF4_DSA_ZETAS[--k];
+            int32_t zeta = -SF4_DSA_ZETAS(--k);
             for (unsigned int j = start; j < start + len; ++j) {
                 int32_t t = a[j];
                 a[j] = t + a[j + len];
@@ -1091,7 +1102,7 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
     /* Layers 1..5: len = 128, 64, 32, 16, 8 (8-wide AVX2 butterflies) */
     for (unsigned int len = 128u; len >= 8u; len >>= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            __m256i vz = _mm256_set1_epi32(SF4_DSA_ZETAS[++k]);
+            __m256i vz = _mm256_set1_epi32(SF4_DSA_ZETAS(++k));
             for (unsigned int j = start; j < start + len; j += 8u) {
                 __m256i va = _mm256_loadu_si256((const __m256i *)(a + j));
                 __m256i vb = _mm256_loadu_si256((const __m256i *)(a + j + len));
@@ -1103,7 +1114,7 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
     }
     /* Layer 6: len = 4 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int32_t z0 = SF4_DSA_ZETAS[++k], z1 = SF4_DSA_ZETAS[++k];
+        int32_t z0 = SF4_DSA_ZETAS(++k), z1 = SF4_DSA_ZETAS(++k);
         __m256i vz = _mm256_set_epi32(z1,z1,z1,z1, z0,z0,z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(a + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(a + start + 8u));
@@ -1117,8 +1128,8 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
     }
     /* Layer 7: len = 2 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int32_t z0 = SF4_DSA_ZETAS[++k], z1 = SF4_DSA_ZETAS[++k];
-        int32_t z2 = SF4_DSA_ZETAS[++k], z3 = SF4_DSA_ZETAS[++k];
+        int32_t z0 = SF4_DSA_ZETAS(++k), z1 = SF4_DSA_ZETAS(++k);
+        int32_t z2 = SF4_DSA_ZETAS(++k), z3 = SF4_DSA_ZETAS(++k);
         __m256i vz = _mm256_set_epi32(z3,z3, z1,z1, z2,z2, z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(a + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(a + start + 8u));
@@ -1132,10 +1143,10 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
     }
     /* Layer 8: len = 1 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int32_t z0 = SF4_DSA_ZETAS[++k], z1 = SF4_DSA_ZETAS[++k];
-        int32_t z2 = SF4_DSA_ZETAS[++k], z3 = SF4_DSA_ZETAS[++k];
-        int32_t z4 = SF4_DSA_ZETAS[++k], z5 = SF4_DSA_ZETAS[++k];
-        int32_t z6 = SF4_DSA_ZETAS[++k], z7 = SF4_DSA_ZETAS[++k];
+        int32_t z0 = SF4_DSA_ZETAS(++k), z1 = SF4_DSA_ZETAS(++k);
+        int32_t z2 = SF4_DSA_ZETAS(++k), z3 = SF4_DSA_ZETAS(++k);
+        int32_t z4 = SF4_DSA_ZETAS(++k), z5 = SF4_DSA_ZETAS(++k);
+        int32_t z6 = SF4_DSA_ZETAS(++k), z7 = SF4_DSA_ZETAS(++k);
         __m256i v0 = _mm256_shuffle_epi32(_mm256_loadu_si256((const __m256i *)(a + start)), 0xD8);
         __m256i v1 = _mm256_shuffle_epi32(_mm256_loadu_si256((const __m256i *)(a + start + 8u)), 0xD8);
         __m256i va = _mm256_unpacklo_epi64(v0, v1);
@@ -1153,10 +1164,10 @@ void sf4_dsa_invntt_simd(int32_t a[256]) {
     unsigned int k = 256u;
     /* Layer 1: len = 1 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int32_t z0 = -SF4_DSA_ZETAS[--k], z1 = -SF4_DSA_ZETAS[--k];
-        int32_t z2 = -SF4_DSA_ZETAS[--k], z3 = -SF4_DSA_ZETAS[--k];
-        int32_t z4 = -SF4_DSA_ZETAS[--k], z5 = -SF4_DSA_ZETAS[--k];
-        int32_t z6 = -SF4_DSA_ZETAS[--k], z7 = -SF4_DSA_ZETAS[--k];
+        int32_t z0 = -SF4_DSA_ZETAS(--k), z1 = -SF4_DSA_ZETAS(--k);
+        int32_t z2 = -SF4_DSA_ZETAS(--k), z3 = -SF4_DSA_ZETAS(--k);
+        int32_t z4 = -SF4_DSA_ZETAS(--k), z5 = -SF4_DSA_ZETAS(--k);
+        int32_t z6 = -SF4_DSA_ZETAS(--k), z7 = -SF4_DSA_ZETAS(--k);
         __m256i v0 = _mm256_shuffle_epi32(_mm256_loadu_si256((const __m256i *)(a + start)), 0xD8);
         __m256i v1 = _mm256_shuffle_epi32(_mm256_loadu_si256((const __m256i *)(a + start + 8u)), 0xD8);
         __m256i va = _mm256_unpacklo_epi64(v0, v1);
@@ -1169,8 +1180,8 @@ void sf4_dsa_invntt_simd(int32_t a[256]) {
     }
     /* Layer 2: len = 2 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int32_t z0 = -SF4_DSA_ZETAS[--k], z1 = -SF4_DSA_ZETAS[--k];
-        int32_t z2 = -SF4_DSA_ZETAS[--k], z3 = -SF4_DSA_ZETAS[--k];
+        int32_t z0 = -SF4_DSA_ZETAS(--k), z1 = -SF4_DSA_ZETAS(--k);
+        int32_t z2 = -SF4_DSA_ZETAS(--k), z3 = -SF4_DSA_ZETAS(--k);
         __m256i vz = _mm256_set_epi32(z3,z3, z1,z1, z2,z2, z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(a + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(a + start + 8u));
@@ -1183,7 +1194,7 @@ void sf4_dsa_invntt_simd(int32_t a[256]) {
     }
     /* Layer 3: len = 4 */
     for (unsigned int start = 0u; start < 256u; start += 16u) {
-        int32_t z0 = -SF4_DSA_ZETAS[--k], z1 = -SF4_DSA_ZETAS[--k];
+        int32_t z0 = -SF4_DSA_ZETAS(--k), z1 = -SF4_DSA_ZETAS(--k);
         __m256i vz = _mm256_set_epi32(z1,z1,z1,z1, z0,z0,z0,z0);
         __m256i v0 = _mm256_loadu_si256((const __m256i *)(a + start));
         __m256i v1 = _mm256_loadu_si256((const __m256i *)(a + start + 8u));
@@ -1197,7 +1208,7 @@ void sf4_dsa_invntt_simd(int32_t a[256]) {
     /* Layers 4..8: len = 8..128 */
     for (unsigned int len = 8u; len < 256u; len <<= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            __m256i vz = _mm256_set1_epi32(-SF4_DSA_ZETAS[--k]);
+            __m256i vz = _mm256_set1_epi32(-SF4_DSA_ZETAS(--k));
             for (unsigned int j = start; j < start + len; j += 8u) {
                 __m256i va = _mm256_loadu_si256((const __m256i *)(a + j));
                 __m256i vb = _mm256_loadu_si256((const __m256i *)(a + j + len));
@@ -1230,7 +1241,7 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
     unsigned int k = 0u;
     for (unsigned int len = 128u; len >= 4u; len >>= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int32x4_t vz = vdupq_n_s32(SF4_DSA_ZETAS[++k]);
+            int32x4_t vz = vdupq_n_s32(SF4_DSA_ZETAS(++k));
             for (unsigned int j = start; j < start + len; j += 4u) {
                 int32x4_t va = vld1q_s32(a + j);
                 int32x4_t vb = vld1q_s32(a + j + len);
@@ -1242,7 +1253,7 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
     }
     /* len = 2 */
     for (unsigned int start = 0u; start < 256u; start += 8u) {
-        int32_t z0 = SF4_DSA_ZETAS[++k], z1 = SF4_DSA_ZETAS[++k];
+        int32_t z0 = SF4_DSA_ZETAS(++k), z1 = SF4_DSA_ZETAS(++k);
         int32x4_t vz = vcombine_s32(vdup_n_s32(z0), vdup_n_s32(z1));
         int32x4_t v0 = vld1q_s32(a + start);
         int32x4_t v1 = vld1q_s32(a + start + 4u);
@@ -1256,7 +1267,7 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
     }
     /* len = 1 */
     for (unsigned int start = 0u; start < 256u; start += 8u) {
-        int32_t zarr[4] = { SF4_DSA_ZETAS[++k], SF4_DSA_ZETAS[++k], SF4_DSA_ZETAS[++k], SF4_DSA_ZETAS[++k] };
+        int32_t zarr[4] = { SF4_DSA_ZETAS(++k), SF4_DSA_ZETAS(++k), SF4_DSA_ZETAS(++k), SF4_DSA_ZETAS(++k) };
         int32x4_t vz = vld1q_s32(zarr);
         int32x4_t v0 = vld1q_s32(a + start);
         int32x4_t v1 = vld1q_s32(a + start + 4u);
@@ -1273,7 +1284,7 @@ void sf4_dsa_ntt_simd(int32_t a[256]) {
 void sf4_dsa_invntt_simd(int32_t a[256]) {
     unsigned int k = 256u;
     for (unsigned int start = 0u; start < 256u; start += 8u) {
-        int32_t zarr[4] = { -SF4_DSA_ZETAS[--k], -SF4_DSA_ZETAS[--k], -SF4_DSA_ZETAS[--k], -SF4_DSA_ZETAS[--k] };
+        int32_t zarr[4] = { -SF4_DSA_ZETAS(--k), -SF4_DSA_ZETAS(--k), -SF4_DSA_ZETAS(--k), -SF4_DSA_ZETAS(--k) };
         int32x4_t vz = vld1q_s32(zarr);
         int32x4_t v0 = vld1q_s32(a + start);
         int32x4_t v1 = vld1q_s32(a + start + 4u);
@@ -1285,7 +1296,7 @@ void sf4_dsa_invntt_simd(int32_t a[256]) {
         vst1q_s32(a + start + 4u, vzip2q_s32(na, nb));
     }
     for (unsigned int start = 0u; start < 256u; start += 8u) {
-        int32_t z0 = -SF4_DSA_ZETAS[--k], z1 = -SF4_DSA_ZETAS[--k];
+        int32_t z0 = -SF4_DSA_ZETAS(--k), z1 = -SF4_DSA_ZETAS(--k);
         int32x4_t vz = vcombine_s32(vdup_n_s32(z0), vdup_n_s32(z1));
         int32x4_t v0 = vld1q_s32(a + start);
         int32x4_t v1 = vld1q_s32(a + start + 4u);
@@ -1298,7 +1309,7 @@ void sf4_dsa_invntt_simd(int32_t a[256]) {
     }
     for (unsigned int len = 4u; len < 256u; len <<= 1) {
         for (unsigned int start = 0u; start < 256u; start += 2u * len) {
-            int32x4_t vz = vdupq_n_s32(-SF4_DSA_ZETAS[--k]);
+            int32x4_t vz = vdupq_n_s32(-SF4_DSA_ZETAS(--k));
             for (unsigned int j = start; j < start + len; j += 4u) {
                 int32x4_t va = vld1q_s32(a + j);
                 int32x4_t vb = vld1q_s32(a + j + len);
@@ -1349,7 +1360,7 @@ static inline int32_t sf4_dsa_use_hint(int32_t a, uint8_t hint) {
     return (a1 - 1) & 15;
 }
 
-static void sf4_dsa_expand_a_poly(int32_t a[256], const uint8_t rho[32], uint8_t j_idx, uint8_t i_idx) {
+static void sf4_dsa_expand_a_poly(int32_t *a, const uint8_t *rho, uint8_t j_idx, uint8_t i_idx) {
     uint8_t seed[34];
     memcpy(seed, rho, 32u);
     seed[32] = j_idx;
@@ -1370,7 +1381,7 @@ static void sf4_dsa_expand_a_poly(int32_t a[256], const uint8_t rho[32], uint8_t
     }
 }
 
-static void sf4_dsa_expand_s_poly(int32_t s[256], const uint8_t rhop[64], uint16_t nonce) {
+static void sf4_dsa_expand_s_poly(int32_t *s, const uint8_t *rhop, uint16_t nonce) {
     uint8_t seed[66];
     memcpy(seed, rhop, 64u);
     seed[64] = (uint8_t)(nonce & 0xFFu);
@@ -1392,8 +1403,8 @@ static void sf4_dsa_expand_s_poly(int32_t s[256], const uint8_t rhop[64], uint16
     }
 }
 
-static void sf4_dsa_expand_mask_poly(int32_t y[256], const uint8_t rhopp[64], uint16_t nonce) {
-    uint8_t seed[66], buf[640];
+static void sf4_dsa_expand_mask_poly(int32_t *y, const uint8_t *rhopp, uint16_t nonce) {
+    uint8_t seed[66]; uint8_t buf[640];
     memcpy(seed, rhopp, 64u);
     seed[64] = (uint8_t)(nonce & 0xFFu);
     seed[65] = (uint8_t)(nonce >> 8);
@@ -1408,7 +1419,7 @@ static void sf4_dsa_expand_mask_poly(int32_t y[256], const uint8_t rhopp[64], ui
     }
 }
 
-static void sf4_dsa_sample_in_ball(int32_t c[256], const uint8_t c_tilde[48]) {
+static void sf4_dsa_sample_in_ball(int32_t *c, const uint8_t *c_tilde) {
     memset(c, 0, 256u * sizeof(int32_t));
     Sf4KeccakCtx ctx;
     sf4_keccak_init(&ctx, 136u);
@@ -1431,7 +1442,7 @@ static void sf4_dsa_sample_in_ball(int32_t c[256], const uint8_t c_tilde[48]) {
     }
 }
 
-static void sf4_dsa_poly_pointwise_acc(int32_t acc[256], const int32_t a[256], const int32_t b[256]) {
+static void sf4_dsa_poly_pointwise_acc(int32_t *acc, const int32_t *a, const int32_t *b) {
     for (uint32_t i = 0u; i < 256u; ++i) {
         acc[i] += sf4_dsa_mont_reduce((int64_t)a[i] * (int64_t)b[i]);
     }
@@ -1446,7 +1457,7 @@ static int32_t sf4_dsa_poly_chknorm(const int32_t a[256], int32_t bound) {
     return 0;
 }
 
-static void sf4_dsa_encode_w1(uint8_t out[6 * 128], int32_t w1[6][256]) {
+static void sf4_dsa_encode_w1(uint8_t *out, int32_t (*w1)[256]) {
     for (uint32_t i = 0u; i < 6u; ++i) {
         for (uint32_t j = 0u; j < 128u; ++j) {
             out[128u * i + j] = (uint8_t)((w1[i][2u * j] & 0x0Fu) | ((w1[i][2u * j + 1u] & 0x0Fu) << 4));

@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 /* dense-superoptimizer - containment of what a candidate runs.
  *
  * Every process the evaluator starts for a candidate or a baseline (the
@@ -47,6 +50,10 @@
 #ifndef DSO_SANDBOX_H
 #define DSO_SANDBOX_H
 
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "dso_common.h"
 
 #include <stdbool.h>
@@ -55,7 +62,7 @@
 
 #define DSO_SANDBOX_PATHS 8          /* ro_paths and rw_paths entries each */
 #define DSO_SANDBOX_RW_MAX (DSO_SANDBOX_PATHS + 1) /* the archive's tmp, then rw_paths */
-#define DSO_SANDBOX_FILTER_MAX 32    /* seccomp instructions */
+#define DSO_SANDBOX_FILTER_MAX 32    /* BPF filter instruction limit */
 #define DSO_SANDBOX_MAP_MAX 64       /* "uid uid 1" */
 #define DSO_SANDBOX_TMP "tmp"        /* the private TMPDIR, under the archive */
 #define DSO_SANDBOX_PROBE_TIMEOUT_S 20.0

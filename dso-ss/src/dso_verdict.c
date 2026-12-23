@@ -39,8 +39,10 @@ static size_t dso_rng_index(dso_rng *rng, size_t n)
 
 static int dso_double_compare(const void *a, const void *b)
 {
-    double x = *(const double *)a;
-    double y = *(const double *)b;
+    double x = 0.0;
+    double y = 0.0;
+    memcpy(&x, a, sizeof(x));
+    memcpy(&y, b, sizeof(y));
     return (x > y) - (x < y);
 }
 

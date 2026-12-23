@@ -1,17 +1,17 @@
-# Da'at Final Campaign Receipt — SoftForge-Opt v4 ("Athanor")
+# Da'at Final Campaign Receipt - SoftForge-Opt v4 ("Athanor")
 
-- **Campaign:** `SoftForge-Opt v4 ("Athanor")` — Data-Driven LLVM-19 Superoptimizer + NIST FIPS 203/204 AVX2/NEON SIMD PQC + Formally Verified GPU PTX FP16 Dequantizer
+- **Campaign:** `SoftForge-Opt v4 ("Athanor")` - Data-Driven LLVM-19 Superoptimizer + NIST FIPS 203/204 AVX2/NEON SIMD PQC + Formally Verified GPU PTX FP16 Dequantizer
 - **Primary Workspace:** `libdense/softtriad/campaigns/softforge-opt-v4-athanor`
 - **Master Clean-Room Gate Verdict:** **`18/18 PASS`** (`python3 -B -O verify_softforge_v4.py`, `all_pass = true`)
 - **Review Status:** Gate 1 (`L0..L3`) + Gate 2 Da'at Board APPROVED (local staging complete; awaiting explicit user push request and Gemini 4 Neon `colony_router_issue_push_signoff`)
 
 ---
 
-## 1. Pillar 1 — Data-Driven LLVM-19 `Extract -> GPU -> Lean Alive2 -> Apply` Superoptimizer
+## 1. Pillar 1 - Data-Driven LLVM-19 `Extract -> GPU -> Lean Alive2 -> Apply` Superoptimizer
 
 - **Architecture:** Two loadable LLVM-19 New-Pass-Manager plugins:
   - `llvm_pass/SoftForgeExtractPass.cpp` (`bin/libSoftForgeExtractPass.so`, pass `"softforge-extract"`)
-  - `llvm_pass/SoftForgeApplyPass.cpp` (`bin/libSoftForgeApplyPass.so`, pass `"softforge-apply"`) — **ZERO hardcoded C++ pattern matchers** (`zero_hardcoded_matchers_in_apply_pass = true`). Matches dynamically via canonical `N6` `dag_sig64` + exact `Sf4Inst4` LHS bytecode + per-instruction Alive2 flag subsumption (`nsw`/`nuw`/`exact`), lowering RHS bytecode via `IRBuilder<>`.
+  - `llvm_pass/SoftForgeApplyPass.cpp` (`bin/libSoftForgeApplyPass.so`, pass `"softforge-apply"`) - **ZERO hardcoded C++ pattern matchers** (`zero_hardcoded_matchers_in_apply_pass = true`). Matches dynamically via canonical `N6` `dag_sig64` + exact `Sf4Inst4` LHS bytecode + per-instruction Alive2 flag subsumption (`nsw`/`nuw`/`exact`), lowering RHS bytecode via `IRBuilder<>`.
 - **Live Pipeline Receipts:**
   - **DAGs Extracted (from `clang-19 -O3` bitcode):** `24` unique integer DAGs (`16` from `bench/sf4_llvm_targets.c`, `8` from real production `libsoftdeck/src/softdeck.c`).
   - **RTX 3070 GPU Superoptimization (`--llvm-superopt`):** `230,400` candidates probed in **`34.97 ms`** (`hot_disk_write_bytes_delta = 0 B`), discovering **`15`** strictly cheaper rewrites.
@@ -25,7 +25,7 @@
 
 ---
 
-## 2. Pillar 2 — NIST FIPS 203/204 KAT-Compliant `AVX2` + `ARM64 NEON` SIMD PQC
+## 2. Pillar 2 - NIST FIPS 203/204 KAT-Compliant `AVX2` + `ARM64 NEON` SIMD PQC
 
 - **Official NIST FIPS 203 `ML-KEM-768` ACVP KAT Verification (`tools/sf4_nist_kat_check.py`):**
   - Exact FIPS 203 Algorithm 7 `SampleNTT` (`SHAKE128(rho || j || i)`), Algorithm 8 `SamplePolyCBD_2`, division-free `Compress_{1,4,10}`, `ML-KEM.KeyGen_internal`, `Encaps_internal`, `Decaps_internal` + constant-time `cmov` implicit rejection.
@@ -47,7 +47,7 @@
 
 ---
 
-## 3. Pillar 3 — Formally Verified `INT4`/`INT2 -> IEEE-754 FP16x2` GPU PTX Dequantizer & W4A16 GEMV
+## 3. Pillar 3 - Formally Verified `INT4`/`INT2 -> IEEE-754 FP16x2` GPU PTX Dequantizer & W4A16 GEMV
 
 - **SASS Audit (`cuobjdump --dump-sass`):** **`I2F -> 0`** across all 6 kernels (`dq00..dq05`: `2->0, 2->0, 8->0, 2->0, 2->0, 2->0`), replaced with `LOP3.LUT 0xEA` + `PRMT` + `HADD2`.
 - **`ptxas -v` & `sm_75` Portability:** `0 B` gmem, `0 B` stack frame, `0 B` spill stores/loads across all `24` kernels; **`0` `LDGSTS`** in `bin/softforge_v4_sm75.ptx`.
@@ -73,6 +73,6 @@
 
 ## 5. Pure-Softspace SwarmChamber & Anti-Shortcut Certification
 
-- **`SoftspaceOracle v5`:** **`4/4 PASS`** (`include/softforge_v4.h`, `cuda/softforge_v4_athanor_sm86.cu`, `capsules/sf4_pqc_simd_port.c`, `bench/bench_v4_athanor.c` — all `purity = 1.0`, `rlvr = 1.0`, `v = []`, `bn = []`).
+- **`SoftspaceOracle v5`:** **`4/4 PASS`** (`include/softforge_v4.h`, `cuda/softforge_v4_athanor_sm86.cu`, `capsules/sf4_pqc_simd_port.c`, `bench/bench_v4_athanor.c` - all `purity = 1.0`, `rlvr = 1.0`, `v = []`, `bn = []`).
 - **RTX 3070 `1B`-Agent SwarmChamber (`--swarm-1b --cands 10000000`):** **`18.98B` active agents/sec**, `983,040 B` (`0.9375 MiB < 1 MiB`) L2 tile, `0 B` H2D law upload, `0 B` hot disk write delta, **`128/128`** 1-bit GPU-to-CPU `HWM1` tamper refusal, `N5` WAL XOR involution exact (`memcmp == 0`), `0` duplicates, `0` inverse errors.
 - **Security & Repo Boundaries:** Zero Pillar 2 crypto code routed to Claude; `libdense/hyperfactored-ipr` untouched; zero `git push` executed.

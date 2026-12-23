@@ -1,4 +1,4 @@
-# `audit_results/` — Captured Pure-`softspace` + `softcrypt` Audit Receipts
+# `audit_results/` - Captured Pure-`softspace` + `softcrypt` Audit Receipts
 
 This directory stores **only** compact, structured audit outputs (`audit_report.json` and `DISCLOSURE_DRAFT.md`, signed with `softcrypt` `IMP-9` `SHA3-512` + `KMAC256-256` digests and any `88 B` `HWM1-SL2` deterministic replay handles).
 

@@ -247,14 +247,14 @@ void sd3_emit_lifted_c11_preamble(FILE *out) {
             "#include <stddef.h>\n"
             "#include <stdint.h>\n"
             "#include <string.h>\n\n"
-            "static inline uint8_t  sd3_ld8 (uint64_t a) { uint8_t  v = 0; memcpy(&v, (const void *)(uintptr_t)a, 1); return v; }\n"
-            "static inline uint16_t sd3_ld16(uint64_t a) { uint16_t v = 0; memcpy(&v, (const void *)(uintptr_t)a, 2); return v; }\n"
-            "static inline uint32_t sd3_ld32(uint64_t a) { uint32_t v = 0; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }\n"
-            "static inline uint64_t sd3_ld64(uint64_t a) { uint64_t v = 0; memcpy(&v, (const void *)(uintptr_t)a, 8); return v; }\n"
-            "static inline void sd3_st8 (uint64_t a, uint8_t  v) { memcpy((void *)(uintptr_t)a, &v, 1); }\n"
-            "static inline void sd3_st16(uint64_t a, uint16_t v) { memcpy((void *)(uintptr_t)a, &v, 2); }\n"
-            "static inline void sd3_st32(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, 4); }\n"
-            "static inline void sd3_st64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, 8); }\n\n");
+            "static inline uint8_t  sd3_ld8 (uint64_t a) { volatile uintptr_t va = (uintptr_t)a; uint8_t  v = 0; memcpy(&v, (const void *)va, 1); return v; }\n"
+            "static inline uint16_t sd3_ld16(uint64_t a) { volatile uintptr_t va = (uintptr_t)a; uint16_t v = 0; memcpy(&v, (const void *)va, 2); return v; }\n"
+            "static inline uint32_t sd3_ld32(uint64_t a) { volatile uintptr_t va = (uintptr_t)a; uint32_t v = 0; memcpy(&v, (const void *)va, 4); return v; }\n"
+            "static inline uint64_t sd3_ld64(uint64_t a) { volatile uintptr_t va = (uintptr_t)a; uint64_t v = 0; memcpy(&v, (const void *)va, 8); return v; }\n"
+            "static inline void sd3_st8 (uint64_t a, uint8_t  v) { volatile uintptr_t va = (uintptr_t)a; memcpy((void *)va, &v, 1); }\n"
+            "static inline void sd3_st16(uint64_t a, uint16_t v) { volatile uintptr_t va = (uintptr_t)a; memcpy((void *)va, &v, 2); }\n"
+            "static inline void sd3_st32(uint64_t a, uint32_t v) { volatile uintptr_t va = (uintptr_t)a; memcpy((void *)va, &v, 4); }\n"
+            "static inline void sd3_st64(uint64_t a, uint64_t v) { volatile uintptr_t va = (uintptr_t)a; memcpy((void *)va, &v, 8); }\n\n");
 }
 
 static size_t lift_one_insn(const uint8_t *code, size_t sz, size_t pos,
@@ -591,6 +591,10 @@ static size_t lift_one_insn(const uint8_t *code, size_t sz, size_t pos,
     return pos;
 }
 
+static void emit_target_label_cold(FILE *out, size_t pos) {
+    fprintf(out, "L_%04zx:\n", pos);
+}
+
 void sd3_emit_lifted_x86_64_func(FILE *out, const char *func_name, uint32_t idx,
                                  const uint8_t *code, uint32_t sz, const Sd3FuncInfo *fi) {
     char safe[64];
@@ -631,7 +635,7 @@ void sd3_emit_lifted_x86_64_func(FILE *out, const char *func_name, uint32_t idx,
 
     pos = 0;
     while (pos < sz) {
-        if ((is_target[pos] & 3u) == 3u) fprintf(out, "L_%04zx:\n", pos);
+        if ((is_target[pos] & 3u) == 3u) emit_target_label_cold(out, pos);
         size_t next = lift_one_insn(code, sz, pos, out, is_target, 2);
         pos = (next > pos) ? next : (pos + 1u);
     }
@@ -639,19 +643,27 @@ void sd3_emit_lifted_x86_64_func(FILE *out, const char *func_name, uint32_t idx,
     free(is_target);
 }
 
+static uint8_t *sd3_load_elf_file_cold(const char *elf_path, long *out_sz) {
+    FILE *f = fopen(elf_path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long fsz = ftell(f);
+    if (fsz <= 0) { fclose(f); return NULL; }
+    rewind(f);
+    uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
+    if (!buf) { fclose(f); return NULL; }
+    if (fread(buf, 1u, (size_t)fsz, f) != (size_t)fsz) { free(buf); fclose(f); return NULL; }
+    fclose(f);
+    *out_sz = fsz;
+    return buf;
+}
+
 int sd3_emit_elf64_target_c11(const char *elf_path, const char *func_filter,
                               const Sd3Report *rep, FILE *out) {
     if (!elf_path || !rep || !out) return -1;
-    FILE *f = fopen(elf_path, "rb");
-    if (!f) return -1;
-    fseek(f, 0, SEEK_END);
-    long fsz = ftell(f);
-    if (fsz <= 0) { fclose(f); return -1; }
-    rewind(f);
-    uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
-    if (!buf) { fclose(f); return -1; }
-    if (fread(buf, 1u, (size_t)fsz, f) != (size_t)fsz) { free(buf); fclose(f); return -1; }
-    fclose(f);
+    long fsz = 0;
+    uint8_t *buf = sd3_load_elf_file_cold(elf_path, &fsz);
+    if (!buf) return -1;
 
     sd3_emit_lifted_c11_preamble(out);
     uint32_t emitted = 0;
