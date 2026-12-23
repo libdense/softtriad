@@ -1,0 +1,10 @@
+bin/
+*.o
+*.bc
+*.s
+*.ptx
+*.so
+*.bin
+*.hwm1
+__pycache__/
+*.pyc

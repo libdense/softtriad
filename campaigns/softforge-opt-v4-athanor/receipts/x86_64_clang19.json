@@ -1,0 +1,17 @@
+{
+  "isa": "x86_64-avx2",
+  "selfcheck_ok": true,
+  "kem_simd_scalar_parity": true,
+  "dsa_simd_scalar_parity": true,
+  "kem_ntt_pair_scalar_ns": 626.9,
+  "kem_ntt_pair_simd_ns": 105.9,
+  "kem_ntt_speedup_x": 5.921,
+  "dsa_ntt_pair_scalar_ns": 779.3,
+  "dsa_ntt_pair_simd_ns": 485.9,
+  "dsa_ntt_speedup_x": 1.604,
+  "mlkem768_decaps_us": 36.58,
+  "dudect_samples": 2000,
+  "dudect_ct_abs_t": 1.416,
+  "dudect_leaky_nc_abs_t": 161.066,
+  "xarch_parity_checksum": "0xbf670a4d30c79c08"
+}

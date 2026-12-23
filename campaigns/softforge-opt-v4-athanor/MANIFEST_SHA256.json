@@ -1,0 +1,20 @@
+{
+  "include/softforge_v4.h": "7014ce1f8b76db071a8f6dcdf062584208c204b14206409a7afd50529c2dc409",
+  "cuda/softforge_v4_athanor_sm86.cu": "f584616b9a012869b31316f5c9550c40ea84498df78c8e28fd89fc637324ca68",
+  "capsules/sf4_pqc_simd_port.h": "b2cf8987f8a6415a34c34c4233ec6ac2014c8b8a17622e6b081985271be84713",
+  "capsules/sf4_pqc_simd_port.c": "a24fef407b280c671527bffc309565462c7e7681280a034490e53fa855d04b85",
+  "bench/bench_v4_athanor.c": "856ad096e738977fcc0af28e7e70e183e2b5a0740e2bdc744ac77bb3f84d1c3f",
+  "bench/sf4_llvm_targets.c": "6c8f735899a4a3e0ea8914c7df0acbe2908a88d8ab8bd88cd5ad7dca9ccc95ca",
+  "llvm_pass/SoftForgeDagExtract.h": "04efdecd0b84b15870e5ae4d08e8c8b9dc4baf545ac4590243bfd6406ddf9c1c",
+  "llvm_pass/SoftForgeExtractPass.cpp": "7239817971e25adfd98cc50e46e61691f6b15b3cefebdd3555906d2eb569dbf9",
+  "llvm_pass/SoftForgeApplyPass.cpp": "6d09a8464f7f2228e7d7380b06c2be2481c97739664078640e0021afdf4de8ed",
+  "lean/SoftForgeV4PureProofs.lean": "ee46f0695e58f85dca4b0a17ff8e84a52936ecc2f2c0786e788d91529c1682d7",
+  "lean/SoftForgeV4Alive2Proofs.lean": "1ee1e951351462722437adff235473c19eb017dddccf7dd8b0b013beedbb26cc",
+  "lean/SoftForgeV4FP16Proofs.lean": "ad83d6736bba66e03c8f42c397f536d5ad352ff86617ab17befd23d1572d823f",
+  "Makefile": "63d0329c35b5e2096f1c100cc4d3b868e949e7b496e102dc1825f704c8290bdf",
+  "verify_softforge_v4.py": "a9d12d4c89959db34dd9625c3051dd4c534f984c40862e58285c7d9a71176753",
+  "tools/sf4_nist_kat_check.py": "8caae29cb5f3054b7e96d3adb44d14033ef913223aaa8238d1d9ebbc08155117",
+  "tools/sf4_emit_lean4.py": "e78f8c26772ec191e3f40760b86dbd238b7a311a7e0de3c4655e2e4deb65b241",
+  "tools/sf4_llvm_pipeline.py": "d2163ffb1a204c0d082ff569e9204b50696585378efd14364defd34e14f067e5",
+  "SOFTFORGE_V4_RECEIPTS.json": "014d1efac12349cbae2ab76a8671e0e1f8352a974e9a87bb9df0f0c393f0cae5"
+}

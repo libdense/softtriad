@@ -1,0 +1,17 @@
+{
+  "isa": "aarch64-neon",
+  "selfcheck_ok": true,
+  "kem_simd_scalar_parity": true,
+  "dsa_simd_scalar_parity": true,
+  "kem_ntt_pair_scalar_ns": 18239.0,
+  "kem_ntt_pair_simd_ns": 5933.7,
+  "kem_ntt_speedup_x": 3.074,
+  "dsa_ntt_pair_scalar_ns": 21943.1,
+  "dsa_ntt_pair_simd_ns": 12847.5,
+  "dsa_ntt_speedup_x": 1.708,
+  "mlkem768_decaps_us": 358.79,
+  "dudect_samples": 1000,
+  "dudect_ct_abs_t": 1.152,
+  "dudect_leaky_nc_abs_t": 117.075,
+  "xarch_parity_checksum": "0xbf670a4d30c79c08"
+}
