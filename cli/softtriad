@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-softtriad (v4.0) - Unified Front-Door CLI for SoftFuzz, SoftDecomp-v3.2, Lean dso-ss, Athanor v4, and v4 Coprocessor
+softtriad (v5.0) - Unified Front-Door CLI for SoftFuzz, SoftDecomp-v3.2, Lean dso-ss, Athanor v4, and Outermost-Edge v5.0
 
 Zero external Python dependencies (Python 3 stdlib only).
 All progress and diagnostics go to stderr; stdout stays clean for piping C11 or JSON.
@@ -361,6 +361,30 @@ def run_check_equiv(elf_path: Path, lifted_c: str, func_name: str | None) -> dic
 
 
 def cmd_decompile(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "prove_equiv", False) and not args.binary:
+        v5_bin = ensure_binary(rt, "softtriad_v5")
+        info_err("Running v5.0 MBA de-obfuscator + Sheaf-IPR type gluer + IPR-Proof BitVec64 verifier...")
+        cmd = [str(v5_bin), "--mode", "deobf-prove"]
+        if getattr(args, "emit_lean", None):
+            cmd.extend(["--emit-lean", args.emit_lean])
+        _, res = run_json_cmd(cmd)
+        if getattr(args, "emit_lean", None) and res.get("lean_emitted") == 1:
+            lean_bin = shutil.which("lean") or str(Path.home() / ".elan/bin/lean")
+            if Path(lean_bin).exists():
+                lp = subprocess.run([lean_bin, "-DwarningAsError=true", args.emit_lean], capture_output=True, text=True)
+                res["lean_verified"] = (lp.returncode == 0 and "sorryAx" not in lp.stdout)
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad decompile --prove-equiv", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  MBA Collapse : {res['mba_rules_collapsed']}/3 | EqSat cost {res['eqsat_cost_before']} -> {res['eqsat_cost_after']} ({res['eqsat_mba_us']:.2f} us) | N5 rollback={res['eqsat_n5_rollback_exact']}")
+        print(f"  IPR-Proof    : equiv={res['ipr_proof_equiv_pass']} | bug NC cex={res['ipr_proof_nc_cex']} | Sheaf type-glued={res['type_glued_funcs']} funcs")
+        if res.get("lean_emitted"):
+            print(f"  Lean 4.37.1  : emitted -> {args.emit_lean} (verified={res.get('lean_verified', 'not run')})")
+        return 0
+
+    if not args.binary:
+        die("Missing binary path", "Provide an ELF64 binary or pass `--prove-equiv`.", 2)
     target = Path(args.binary).resolve()
     elf_meta = inspect_elf_header(target)
     sd_bin = ensure_binary(rt, "softdecomp_v3")
@@ -521,6 +545,19 @@ def compile_user_fuzz_target(c_file: Path, rt: dict[str, Path]) -> Path:
 
 
 def cmd_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "stateful_tower", False):
+        v5_bin = ensure_binary(rt, "softtriad_v5")
+        info_err("Running v5.0 8.39M-world Meta-Cavity Tower fuzzer + RG-IPR + t<0 Shadow-Inverse v3...")
+        _, res = run_json_cmd([str(v5_bin), "--mode", "stateful-tower"])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad fuzz --stateful-tower", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  Tower Scale  : {res['addressable_regimes']:,} regimes (10^65.5B) | {res['max_concurrent_worlds']:,} max worlds | {res['active_worlds_explored']:,} active ({res['fork_ns']:.2f} ns/fork)")
+        print(f"  2-Lvl Bloom  : {res['bloom2_fast_hit_pct']:.2f}% O(1) hits | unwind={res['two_level_unwind_exact']} | root tamper={res['root_tamper_caught']}/128")
+        print(f"  Bidirectional: K-pole meet={res['kpole_meet_verified']} | decoys rejected={res['kpole_decoys_rejected']}/4 | RG rollback={res['rg_splice_rollback_exact']} | t<0 crash={res['backward_crash_witness_ok']} ({res['backward_solve_us']:.3f} us)")
+        return 0
+
     iters = parse_iters_preset(args)
     threads = args.threads or (os.cpu_count() or 2)
     target = args.target
@@ -771,6 +808,19 @@ def synthesize_candidates(kind: str, func_name: str, func_src: str) -> list[tupl
 
 
 def cmd_optimize(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "whole_program", False):
+        v5_bin = ensure_binary(rt, "softtriad_v5")
+        info_err("Running v5.0 inter-procedural whole-program 10^65.5B Sheaf-IPR + Hutter 2x MDL superoptimizer...")
+        _, res = run_json_cmd([str(v5_bin), "--mode", "whole-program"])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad optimize --whole-program", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  Regime Space : {res['total_regimes']:,} total | {res['hot_regimes_active']} hot active | {res['vacuum_regimes_skipped']:,} N3a=0 vacuum skipped")
+        print(f"  Sheaf + MDL  : {res['mdl_accepted']} accepted | {res['mdl_dummy_rejected']}/64 dummy bloat rejected | {res['abi_cocycles_rolled_back']} ABI cocycles unwound")
+        print(f"  Speedup      : {res['whole_program_speedup_x']:.3f}x ({res['total_cycles_before']:,} -> {res['total_cycles_after']:,} cycles) | L1 seal={res['l1_inc_seal_ns']:.2f} ns")
+        return 0
+
     if getattr(args, "llvm_athanor", False):
         athanor_dir = rt["root"] / "campaigns" / "softforge-opt-v4-athanor"
         pipe_py = athanor_dir / "tools" / "sf4_llvm_pipeline.py"
@@ -988,6 +1038,18 @@ def cmd_coproc(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 
 
 def cmd_ct_audit(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "witness", False):
+        v5_bin = ensure_binary(rt, "softtriad_v5")
+        info_err("Running v5.0 deterministic backward t<0 constant-time secret-leak witness hunter...")
+        _, res = run_json_cmd([str(v5_bin), "--mode", "ct-witness"])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad ct-audit --witness", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  CT Kernel    : all-2^64 safe={res['ct_kernel_proved_safe_all_2_64']} ({res['ct_proof_ns']:.3f} ns/proof)")
+        print(f"  Leaky NC     : witness found={res['leaky_nc_witness_found']} in {res['witness_solve_us']:.3f} us | A={res['witness_secret_a']} (path {res['branch_path_a']}) vs B={res['witness_secret_b']} (path {res['branch_path_b']})")
+        return 0
+
     ct_bin = ensure_binary(rt, "softtriad_ct_audit")
     info_err("Running constant-time PQC (ML-KEM-768 / ML-DSA-65) KAT + Dudect audit...")
     _, res = run_json_cmd([str(ct_bin)])
@@ -1001,19 +1063,23 @@ def cmd_ct_audit(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 
 
 def cmd_gpu_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
-    gpu_bin = rt["bin"] / "softfuzz_cuda_sm75_sm86"
+    use_outermost = getattr(args, "outermost", False)
+    gpu_name = "softfuzz_outermost_v5" if use_outermost else "softfuzz_cuda_sm75_sm86"
+    cpu_name = "sf5_cuda_gcc" if use_outermost else "sf_cuda_gcc"
+    gpu_bin = rt["bin"] / gpu_name
     if gpu_bin.exists() and os.access(gpu_bin, os.X_OK):
-        info_err("Running portable sm_75/sm_86 5-phase fused CUDA Graph engine...")
+        info_err(f"Running portable sm_75/sm_86 5-phase fused CUDA Graph engine ({gpu_name})...")
         _, res = run_json_cmd([str(gpu_bin)])
         if args.json:
             print(json.dumps(res, indent=2))
             return 0
-        print(style("softtriad gpu-fuzz", "1;36") + f"  [{style(res['status'], '1;32')}]  {res['device']} (sm_{res['sm']})")
+        print(style(f"softtriad gpu-fuzz{' --outermost' if use_outermost else ''}", "1;36") + f"  [{style(res['status'], '1;32')}]  {res['device']} (sm_{res['sm']})")
         print(f"  Throughput  : {res['gevals_per_s']:.2f} Gevals/s ({res['total_evals']:,} evals in {res['t_hot_gpu_ms']:.3f} ms GPU)")
         print(f"  Conservation: clean={res['clean']:,} | repaired={res['repaired']:,} | quarantined={res['quarantined']:,}")
-        print(f"  Parity Hash : {res['parity_digest']} | hot_disk={res['hot_disk_write_bytes_delta']} B | cudaMemset={res['cuda_memset_calls']}")
+        extra = f" | bloom2={res['bloom2_fast_hit_pct']:.2f}%" if "bloom2_fast_hit_pct" in res else ""
+        print(f"  Parity Hash : {res['parity_digest']}{extra} | hot_disk={res['hot_disk_write_bytes_delta']} B | cudaMemset={res['cuda_memset_calls']}")
         return 0
-    cpu_bin = ensure_binary(rt, "sf_cuda_gcc")
+    cpu_bin = ensure_binary(rt, cpu_name)
     p = subprocess.run([str(cpu_bin)], capture_output=True, text=True)
     if p.returncode != 0:
         die("CPU parity fallback failed", p.stderr.strip(), p.returncode)
@@ -1021,6 +1087,25 @@ def cmd_gpu_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
         print(json.dumps({"status": "PASS", "mode": "cpu_parity_fallback", "output": p.stdout.strip()}, indent=2))
     else:
         print(p.stdout.strip())
+    return 0
+
+
+def cmd_outermost(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    v5_bin = ensure_binary(rt, "softtriad_v5")
+    info_err("Running full softtriad v5.0 outermost-edge (10^65.5B) suite...")
+    _, res = run_json_cmd([str(v5_bin)])
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(style("softtriad outermost", "1;36") + f"  [{style(res['status'], '1;32')}]  {res['ambient_virtual_scale']} | hot_disk={res['hot_disk_delta_bytes']} B")
+    st = res["stateful_tower"]
+    wp = res["whole_program"]
+    db = res["deobf_prove"]
+    ct = res["ct_witness"]
+    print(f"  V1a Tower Fuzz : {st['active_worlds']:,}/{st['max_worlds']:,} worlds ({st['fork_ns']:.2f} ns/fork) | bloom2={st['bloom2_fast_hit_pct']:.2f}% | t<0 crash={st['backward_crash_witness_ok']} ({st['backward_us']:.3f} us)")
+    print(f"  V1b Whole-Prog : {wp['hot_active']}/{wp['total_regimes']:,} hot | {wp['speedup_x']:.3f}x | MDL dummy reject={wp['mdl_dummy_rejected']}/64 | ABI cocycles={wp['abi_cocycles_rolled_back']}")
+    print(f"  V1c MBA+Proof  : {db['mba_collapsed']}/3 MBAs | EqSat {db['eqsat_cost']} ({db['eqsat_us']:.2f} us) | Sheaf types={db['type_glued_funcs']} funcs")
+    print(f"  V1d CT Witness : all-2^64 safe={ct['ct_safe_all_2_64']} ({ct['ct_proof_ns']:.3f} ns) | leaky witness={ct['leaky_witness_found']} ({ct['witness_solve_us']:.3f} us)")
     return 0
 
 
@@ -1032,7 +1117,7 @@ def cmd_doctor(args: argparse.Namespace, rt: dict[str, Path]) -> int:
     for opt_tool in ("nvcc", "lean", "opt-19", "node"):
         p = shutil.which(opt_tool)
         checks.append({"name": f"opt:{opt_tool}", "ok": bool(p), "detail": p or "optional (not on PATH)"})
-    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm", "softtriad_v4", "softtriad_ct_audit"):
+    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm", "softtriad_v4", "softtriad_v5", "softtriad_ct_audit"):
         ep = rt["bin"] / eng
         checks.append({"name": f"engine:{eng}", "ok": ep.exists(), "detail": str(ep) if ep.exists() else "run `make all`"})
 
@@ -1209,18 +1294,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_inspect)
 
-    sp = sub.add_parser("decompile", help="Lift ELF64 x86-64 machine code into executable C11")
-    sp.add_argument("binary", help="Path to ELF64 x86-64 binary")
+    sp = sub.add_parser("decompile", help="Lift ELF64 x86-64 machine code into executable C11 or prove MBA/type equivalence")
+    sp.add_argument("binary", nargs="?", default="", help="Path to ELF64 x86-64 binary")
     sp.add_argument("--func", help="Lift only a specific function symbol")
     sp.add_argument("-o", "--out", help="Output C11 file path (or '-' for stdout)")
     sp.add_argument("--superopt", action="store_true", help="Include superoptimized kernel notes")
     sp.add_argument("--check-equiv", action="store_true", help="Differentially verify lifted C11 against original .o")
+    sp.add_argument("--prove-equiv", action="store_true", help="Run v5.0 MBA de-obfuscation + Sheaf-IPR type gluing + IPR-Proof")
+    sp.add_argument("--emit-lean", help="Cold-emit pure-kernel Lean 4.37.1 equivalence proof file")
     sp.add_argument("--report", help="Write self-contained offline HTML report")
     sp.add_argument("--json", action="store_true", help="Emit JSON summary")
     sp.set_defaults(handler=cmd_decompile)
 
-    sp = sub.add_parser("fuzz", help="Run N5 zero-copy snapshot fuzzing (builtin:0, builtin:2, or user .c)")
+    sp = sub.add_parser("fuzz", help="Run N5 zero-copy snapshot fuzzing or v5.0 8.39M-world Meta-Cavity Tower fuzzing")
     sp.add_argument("target", nargs="?", default="builtin:0", help="builtin:0, builtin:2, or user C file with SOFTFUZZ_TARGET")
+    sp.add_argument("--stateful-tower", action="store_true", help="Run v5.0 8.39M-world Meta-Cavity Tower + RG-IPR + t<0 Shadow-Inverse v3")
     sp.add_argument("--iters", type=int, help="Number of N5 snapshot resets")
     sp.add_argument("--time", help="Wall-clock budget (e.g. 2s, 500ms)")
     sp.add_argument("--threads", type=int, help="OpenMP worker threads")
@@ -1240,10 +1328,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_replay)
 
-    sp = sub.add_parser("optimize", help="Superoptimize a pure C11 function via sandboxed dso-ss or Athanor v4 LLVM-19")
+    sp = sub.add_parser("optimize", help="Superoptimize a C11 function via dso-ss, Athanor v4 LLVM-19, or v5.0 whole-program Sheaf-IPR")
     sp.add_argument("file", nargs="?", default="", help="Path to user C11 source file")
     sp.add_argument("--func", default="", help="Target C11 function name")
     sp.add_argument("--llvm-athanor", action="store_true", help="Run Athanor v4 LLVM-19 Extract -> Apply superoptimization pass")
+    sp.add_argument("--whole-program", action="store_true", help="Run v5.0 inter-procedural 10^65.5B Sheaf-IPR + Hutter 2x MDL superoptimizer")
     sp.add_argument("--patch", action="store_true", help="Print unified diff patch for qualified winner")
     sp.add_argument("--apply", action="store_true", help="Apply qualified superoptimization directly to source file")
     sp.add_argument("--fast", action="store_true", help="Fast evaluation preset")
@@ -1256,11 +1345,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_coproc)
 
-    sp = sub.add_parser("ct-audit", help="Run constant-time PQC (ML-KEM-768 / ML-DSA-65) KAT + Dudect audit")
+    sp = sub.add_parser("outermost", help="Run full v5.0 outermost-edge (10^65.5B) suite (tower fuzz, whole-prog, MBA+Lean, CT witness)")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_outermost)
+
+    sp = sub.add_parser("ct-audit", help="Run constant-time PQC KAT + Dudect audit or v5.0 deterministic t<0 secret-leak witness synthesis")
+    sp.add_argument("--witness", action="store_true", help="Run v5.0 N3a all-2^64 proof + Shadow-Inverse v3 backward secret-leak witness hunter")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_ct_audit)
 
     sp = sub.add_parser("gpu-fuzz", help="Run portable sm_75/sm_86 5-phase fused CUDA Graph engine (or CPU parity fallback)")
+    sp.add_argument("--outermost", action="store_true", help="Run v5.0 2-level Meta-Cavity Tower (10^65.5B) CUDA Graph engine")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_gpu_fuzz)
 

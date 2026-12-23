@@ -1,5 +1,5 @@
 /*
- * softtriad_core_wasm.c - Wave ST5: Zero-Import Freestanding WASM32 Core
+ * softtriad_core_wasm.c - Wave ST5 + V3: Zero-Import Freestanding WASM32 Core
  *
  * Compiles with:
  *   clang --target=wasm32 -nostdlib -O3 -ffp-contract=off -Icommon/include
@@ -15,6 +15,7 @@
 #include "softspace_incremental_seal.h"
 #include "abstract_n3a_ipr.h"
 #include "sc_hwm1_opcode_bus.h"
+#include "hyperfactored_ipr_v3_unified.h"
 
 uint32_t st_wasm_n3a_prove_aligned_safe(uint64_t xor_const_shifted4) {
     SsAbsBits64 aligned = abs_n3a_from_range_mask(0xFFFFFFFF00000003ULL, 0ULL);
@@ -28,7 +29,6 @@ uint32_t st_wasm_inc_seal_roundtrip(uint32_t w0, uint32_t w1, uint32_t w2, uint3
     const uint64_t k1 = 0x9E3779B97F4A7C15ULL;
     SsIncCarrier16 c = ss_iseal_make_carrier(w0, w1, w2, idx, 4u, k0, k1);
     if (!ss_iseal_verify_carrier(&c, idx, 4u, k0, k1)) return 0u;
-    /* Flip 1 bit and verify tamper catch */
     c.w[1] ^= 0x00000080u;
     if (ss_iseal_verify_carrier(&c, idx, 4u, k0, k1)) return 0u;
     return 1u;
@@ -45,10 +45,30 @@ uint32_t st_wasm_bus_frame_roundtrip(uint32_t opcode, uint32_t arg0, uint64_t pa
     return 1u;
 }
 
+uint32_t st_wasm_mba_deobf_check(uint64_t x, uint64_t y) {
+    uint64_t add_obf = (x ^ y) + 2ULL * (x & y);
+    uint64_t xor_obf = (x | y) - (x & y);
+    uint64_t id_obf  = ((x ^ y) ^ y) | (x & ~x);
+    return (add_obf == (x + y) && xor_obf == (x ^ y) && id_obf == x) ? 1u : 0u;
+}
+
+uint32_t st_wasm_rg_splice_roundtrip(uint64_t delta) {
+    Hf3UnifiedCavityL1d cav;
+    hf3_cavity_init(&cav, 0x5741534D52473031ULL, 0x9E3779B97F4A7C15ULL);
+    uint64_t orig_slot = cav.prefix_xor[11];
+    uint64_t orig_mac  = cav.macro_summary[1];
+    if (!hf3_rg_interval_splice(&cav, 11u, delta, 1u)) return 0u;
+    if (delta != 0ULL && cav.prefix_xor[11] == orig_slot) return 0u;
+    if (!hf3_rg_n5_rollback(&cav, 1u)) return 0u;
+    return (cav.prefix_xor[11] == orig_slot && cav.macro_summary[1] == orig_mac) ? 1u : 0u;
+}
+
 uint32_t st_wasm_selfcheck(void) {
     uint32_t ok = 1u;
     ok &= st_wasm_n3a_prove_aligned_safe(0x12345ULL);
     ok &= st_wasm_inc_seal_roundtrip(0x1111u, 0x2222u, 0x3333u, 7u);
     ok &= st_wasm_bus_frame_roundtrip(SC_OP_RV32_EXEC, 6u, 0xCAFEBABE12345678ULL);
+    ok &= st_wasm_mba_deobf_check(0x123456789ABCDEF0ULL, 0xFEDCBA9876543210ULL);
+    ok &= st_wasm_rg_splice_roundtrip(0xDEADBEEFCAFEBABEULL);
     return ok;
 }

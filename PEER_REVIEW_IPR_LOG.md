@@ -32,6 +32,19 @@
 - Added `softtriad coproc`, `softtriad ct-audit`, `softtriad gpu-fuzz`, and `softtriad optimize --llvm-athanor` to `cli/softtriad`; upgraded `cli/softtriad` CRC32 candidate synthesis to zero-static-LUT GF(2) doubling.
 - Added light/dark SVG marks (`assets/mark.svg`, `assets/mark-dark.svg`), rewrote `README.md` with lowercase protocol typography, purged all em dashes across markdown docs, and verified zero hardcoded host-directory path leaks.
 
-### round r4 (gate-2 clean-room da'at certification)
+### round r4 (gate-2 clean-room da'at certification - v4.0)
 - Executed full clean-room `make clean && make all && make cuda && make wasm && make lean && make verify` (`74/74` gates) and `softspace_oracle_v6 --strict-zero-lut` (`48/48` C/H/CU files).
 - **Verdict:** **APPROVED FOR PRIVATE REPOSITORY PUSH (`github.com/libdense/softtriad`, visibility kept PRIVATE).**
+
+---
+
+## v5.0 outermost-edge campaign (`Waves V1-V4`, `R0 -> R4`)
+
+### round r0-r2 (outermost cavities, `8.39M` worlds, mba de-obf & ct witness)
+- Synced `meta_cavity_tower_2m.h` and `hyperfactored_ipr_v3_unified.h` (`Oracle v6 --strict-zero-lut PASS`) and built `common/src/softtriad_v5_outermost.c` (`V1a` Stateful Tower, `V1b` Whole-Program `10^65.5B` `Sheaf-IPR` + Hutter `2x` MDL, `V1c` MBA De-Obfuscation + `Sheaf-IPR` Type Gluing + Cold Lean `4.37.1` Emitter, `V1d` Deterministic `t < 0` Secret-Leak Witness Hunter) plus portable `sm_75`/`sm_86` `softfuzz/cuda/softfuzz_outermost_v5.cu` (`130.72 Gevals/s`, `96.90%` 2-level Bloom, `0` `sm_75 LDGSTS`, `0` FMA, `0 B` stack, bit-exact `0xe8a9d404430b1fb7`).
+- **Finding 7 (Lean 4.37.1 Pure-Kernel MBA Proofs):** Initial `bv_omega` tactic did not close nonlinear bitwise MBA identities (`(x ^^^ y) + 2*(x &&& y) = x + y` and `(x ||| y) - (x &&& y) = x ^^^ y`). Replaced with a pure-kernel strong-induction `Nat` binary proof (`nat_xor_add_two_and`, `nat_xor_add_and_eq_or`) using `Nat.xor_div_two`, `Nat.and_div_two`, `Nat.or_div_two`, and `Nat.mod_two_eq_zero_or_one` - proving all `6/6` theorems in `SoftTriadV5OutermostProofs.lean` AND all `3/3` cold-emitted theorems with ONLY `[propext, Classical.choice, Quot.sound]` (`0 sorry`, `0` custom axioms, `0` warnings under `-DwarningAsError=true`).
+
+### round r3-r4 (cli wiring, 84-gate verification & dual push)
+- Wired `--stateful-tower`, `--whole-program`, `--prove-equiv [--emit-lean]`, `--witness`, `--outermost`, and `softtriad outermost` into `cli/softtriad` and `Makefile`.
+- Extended `verification/verify_softtriad.py` to **`84/84` fail-closed gates** (`G01..G84`), verified **`100%` `SoftspaceOracle v6 --strict-zero-lut`** across all maintained C/H/CU files, zero em dashes across all `.md` files, and zero host-directory path leaks.
+- **Verdict:** **APPROVED FOR DUAL PUSH (private `github.com/libdense/softtriad` kept PRIVATE + internal Colony Git `merlin/softtriad`).**

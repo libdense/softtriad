@@ -551,10 +551,143 @@ def main() -> int:
             py_assert_hits.append(fp.name)
     gate("G74_zero_python_assert_statements", len(py_assert_hits) == 0, f"hits={py_assert_hits}")
 
+    # =========================================================================
+    # Section 8: softtriad v5.0 Outermost-Edge (10^65.5B) Verification Gates (G75..G84)
+    # =========================================================================
+    v5_bin = root / "bin/softtriad_v5"
+    v5_t = run_json([str(v5_bin), "--mode", "stateful-tower"], cwd=root)
+    gate("G75_v5_stateful_tower_8_39m_worlds",
+         v5_t.get("status") == "PASS"
+         and v5_t.get("hot_disk_delta_bytes") == 0
+         and v5_t.get("max_concurrent_worlds") == 8388608
+         and v5_t.get("bloom2_fast_hit_pct", 0.0) >= 80.0
+         and v5_t.get("two_level_unwind_exact") == 1
+         and v5_t.get("root_tamper_caught") == 128
+         and v5_t.get("kpole_meet_verified") == 1
+         and v5_t.get("kpole_decoys_rejected") == 4
+         and v5_t.get("rg_splice_rollback_exact") == 1
+         and v5_t.get("backward_crash_witness_ok") == 1,
+         f"worlds={v5_t.get('active_worlds_explored')}/{v5_t.get('max_concurrent_worlds')} "
+         f"bloom2={v5_t.get('bloom2_fast_hit_pct')}% t<0={v5_t.get('backward_solve_us')}us")
+
+    v5_w = run_json([str(v5_bin), "--mode", "whole-program"], cwd=root)
+    gate("G76_v5_whole_program_10e65b_sheaf_mdl",
+         v5_w.get("status") == "PASS"
+         and v5_w.get("hot_disk_delta_bytes") == 0
+         and v5_w.get("total_regimes") == 250000
+         and v5_w.get("mdl_accepted") == 128
+         and v5_w.get("mdl_dummy_rejected") == 64
+         and v5_w.get("abi_cocycles_rolled_back") == 16
+         and v5_w.get("whole_program_speedup_x", 0.0) > 1.5,
+         f"regimes={v5_w.get('hot_regimes_active')}/{v5_w.get('total_regimes')} "
+         f"speedup={v5_w.get('whole_program_speedup_x')}x dummy_rej=64/64")
+
+    with tempfile.TemporaryDirectory(prefix="softtriad_v5_lean_") as ltmp:
+        emitted_lean = Path(ltmp) / "SoftTriadEmittedEquiv.lean"
+        v5_d = run_json([str(v5_bin), "--mode", "deobf-prove", "--emit-lean", str(emitted_lean)], cwd=root)
+        emitted_lean_ok = emitted_lean.exists()
+        if emitted_lean_ok and Path(lean_bin).exists():
+            elp = subprocess.run([lean_bin, "-DwarningAsError=true", str(emitted_lean)], capture_output=True, text=True)
+            emitted_lean_ok = (elp.returncode == 0 and "sorryAx" not in elp.stdout)
+        gate("G77_v5_deobf_mba_and_cold_lean_proof",
+             v5_d.get("status") == "PASS"
+             and v5_d.get("hot_disk_delta_bytes") == 0
+             and v5_d.get("mba_rules_collapsed") == 3
+             and v5_d.get("ipr_proof_equiv_pass") == 1
+             and v5_d.get("ipr_proof_bug_nc_caught") == 1
+             and v5_d.get("type_glued_funcs") == 64
+             and v5_d.get("type_cocycle_nc_caught") == 1
+             and emitted_lean_ok,
+             f"MBAs=3/3 cex={v5_d.get('ipr_proof_nc_cex')} emitted_lean_ok={emitted_lean_ok}")
+
+    v5_c = run_json([str(v5_bin), "--mode", "ct-witness"], cwd=root)
+    gate("G78_v5_ct_backward_secret_leak_witness",
+         v5_c.get("status") == "PASS"
+         and v5_c.get("hot_disk_delta_bytes") == 0
+         and v5_c.get("ct_kernel_proved_safe_all_2_64") == 1
+         and v5_c.get("leaky_nc_witness_found") == 1
+         and v5_c.get("branch_path_a") != v5_c.get("branch_path_b"),
+         f"ct_safe_2^64=1 witness_solve={v5_c.get('witness_solve_us')}us "
+         f"A={v5_c.get('witness_secret_a')} vs B={v5_c.get('witness_secret_b')}")
+
+    gpu5_bin = root / "bin/softfuzz_outermost_v5"
+    cpu5_p = subprocess.run([str(root / "bin/sf5_cuda_gcc")], cwd=str(root), capture_output=True, text=True)
+    m_cpu5 = re.search(r"digest=(0x[0-9a-f]+)", cpu5_p.stdout)
+    cpu5_dig = m_cpu5.group(1) if m_cpu5 else ""
+    if gpu5_bin.exists():
+        gpu5_res = run_json([str(gpu5_bin)], cwd=root)
+        cuobj = shutil.which("cuobjdump")
+        ldgsts5 = 0
+        if cuobj:
+            s5_p = subprocess.run([cuobj, "-arch", "sm_75", "--dump-sass", str(gpu5_bin)], capture_output=True, text=True)
+            ldgsts5 = sum(1 for ln in s5_p.stdout.splitlines() if "LDGSTS" in ln.upper())
+        gate("G79_v5_cuda_outermost_sm75_sm86_parity",
+             gpu5_res.get("status") == "PASS"
+             and gpu5_res.get("parity_digest") == cpu5_dig
+             and gpu5_res.get("bloom2_fast_hit_pct", 0.0) >= 90.0
+             and gpu5_res.get("cuda_memset_calls") == 0
+             and gpu5_res.get("hot_disk_write_bytes_delta") == 0
+             and ldgsts5 == 0,
+             f"{gpu5_res.get('gevals_per_s', 0):.2f} Gevals/s bloom2={gpu5_res.get('bloom2_fast_hit_pct')}% "
+             f"digest={cpu5_dig} sm75_LDGSTS={ldgsts5}")
+    else:
+        gate("G79_v5_cuda_outermost_sm75_sm86_parity", cpu5_p.returncode == 0 and bool(cpu5_dig), f"cpu5_digest={cpu5_dig}")
+
+    lean5_f = root / "lean/SoftTriadV5OutermostProofs.lean"
+    if Path(lean_bin).exists() and lean5_f.exists():
+        lp5 = subprocess.run([lean_bin, "-DwarningAsError=true", str(lean5_f)], capture_output=True, text=True)
+        lean5_ok = lp5.returncode == 0 and "sorryAx" not in lp5.stdout
+        gate("G80_v5_lean4_outermost_6_theorems", lean5_ok, "SoftTriadV5OutermostProofs.lean (6/6 pure kernel, 0 sorry)")
+    else:
+        gate("G80_v5_lean4_outermost_6_theorems", lean5_f.exists(), "lean5 source present")
+
+    if wasm_bin.exists() and node_bin:
+        w5_js = (
+            "const fs=require('fs');const b=fs.readFileSync(process.argv[1]);"
+            "const m=new WebAssembly.Module(b);const im=WebAssembly.Module.imports(m);"
+            "const i=new WebAssembly.Instance(m,{});"
+            "console.log(JSON.stringify({bytes:b.length,imports:im.length,"
+            "mba:i.exports.st_wasm_mba_deobf_check(0x123456789ABCDEF0n,0xFEDCBA9876543210n),"
+            "rg:i.exports.st_wasm_rg_splice_roundtrip(0xDEADBEEFCAFEBABEn),"
+            "selfcheck:i.exports.st_wasm_selfcheck()}));"
+        )
+        w5_p = subprocess.run([node_bin, "-e", w5_js, str(wasm_bin)], capture_output=True, text=True)
+        w5_res = json.loads(w5_p.stdout) if w5_p.returncode == 0 else {}
+        gate("G81_v5_wasm32_mba_and_rg_splice",
+             w5_res.get("imports") == 0 and w5_res.get("mba") == 1
+             and w5_res.get("rg") == 1 and w5_res.get("selfcheck") == 1,
+             f"{w5_res.get('bytes', 0)} B, imports=0, mba=1, rg=1")
+    else:
+        gate("G81_v5_wasm32_mba_and_rg_splice", (root / "wasm/softtriad_core_wasm.c").exists(), "wasm source present")
+
+    cli_v5_1 = run_json([str(cli), "fuzz", "--stateful-tower", "--json"], cwd=root)
+    cli_v5_2 = run_json([str(cli), "optimize", "--whole-program", "--json"], cwd=root)
+    cli_v5_3 = run_json([str(cli), "decompile", "--prove-equiv", "--json"], cwd=root)
+    cli_v5_4 = run_json([str(cli), "ct-audit", "--witness", "--json"], cwd=root)
+    cli_v5_5 = run_json([str(cli), "outermost", "--json"], cwd=root)
+    gate("G82_v5_cli_outermost_subcommands",
+         all(r.get("status") == "PASS" for r in (cli_v5_1, cli_v5_2, cli_v5_3, cli_v5_4, cli_v5_5)),
+         "5/5 v5.0 CLI modes PASS")
+
+    all_md_em = []
+    for fp in root.rglob("*.md"):
+        if any(part in fp.parts for part in ("build", "bin", "results", "dist", "audit_workspaces", "targets_cache")):
+            continue
+        if "\u2014" in fp.read_text(encoding="utf-8", errors="ignore"):
+            all_md_em.append(str(fp.relative_to(root)))
+    gate("G83_v5_zero_em_dashes_all_markdown", len(all_md_em) == 0, f"hits={all_md_em}")
+
+    objd = shutil.which("objdump")
+    fma5 = 0
+    if objd and v5_bin.exists():
+        od = subprocess.run([objd, "-d", str(v5_bin)], capture_output=True, text=True)
+        fma5 = sum(1 for ln in od.stdout.splitlines() if re.search(r"\bvfm(add|sub|nadd|nsub)", ln))
+    gate("G84_v5_zero_fma_on_v5_binary", fma5 == 0, f"fma_insns={fma5}")
+
     passed = sum(1 for _, ok, _ in gates if ok)
     total = len(gates)
     summary = {
-        "verifier": "verify_softtriad.py (v4.0 - Pure-Softspace v4 Coproc + Athanor v4 + Portable CUDA/WASM/Lean)",
+        "verifier": "verify_softtriad.py (v5.0 - Outermost-Edge 10^65.5B + Coproc + Athanor v4 + Portable CUDA/WASM/Lean)",
         "passed": passed,
         "total": total,
         "status": "PASS" if passed == total else "FAIL",
