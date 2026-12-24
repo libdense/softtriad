@@ -63,6 +63,22 @@ uint32_t st_wasm_rg_splice_roundtrip(uint64_t delta) {
     return (cav.prefix_xor[11] == orig_slot && cav.macro_summary[1] == orig_mac) ? 1u : 0u;
 }
 
+uint32_t st_wasm_swar64_fuzz_step(uint64_t p0, uint64_t p1, uint64_t p2, uint64_t p3) {
+    uint64_t q0 = p0 ^ p2;
+    uint64_t q1 = p1 ^ p3;
+    uint64_t q2 = p2 ^ (q0 & q1);
+    uint64_t q3 = p3 ^ (q1 | q2);
+    uint64_t u3 = q3 ^ (q1 | q2);
+    uint64_t u2 = q2 ^ (q0 & q1);
+    uint64_t u1 = q1 ^ u3;
+    uint64_t u0 = q0 ^ u2;
+    return (u0 == p0 && u1 == p1 && u2 == p2 && u3 == p3) ? 1u : 0u;
+}
+
+uint32_t st_wasm_uop_cost_score(uint32_t base_ops, uint32_t dead_flags_elim) {
+    return (dead_flags_elim <= base_ops) ? (base_ops - dead_flags_elim) : 0u;
+}
+
 uint32_t st_wasm_selfcheck(void) {
     uint32_t ok = 1u;
     ok &= st_wasm_n3a_prove_aligned_safe(0x12345ULL);
@@ -70,5 +86,8 @@ uint32_t st_wasm_selfcheck(void) {
     ok &= st_wasm_bus_frame_roundtrip(SC_OP_RV32_EXEC, 6u, 0xCAFEBABE12345678ULL);
     ok &= st_wasm_mba_deobf_check(0x123456789ABCDEF0ULL, 0xFEDCBA9876543210ULL);
     ok &= st_wasm_rg_splice_roundtrip(0xDEADBEEFCAFEBABEULL);
+    ok &= st_wasm_swar64_fuzz_step(0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL,
+                                   0xCAFEBABE12345678ULL, 0xDEADBEEF87654321ULL);
+    ok &= (st_wasm_uop_cost_score(10u, 7u) == 3u) ? 1u : 0u;
     return ok;
 }

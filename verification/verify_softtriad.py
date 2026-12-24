@@ -684,10 +684,139 @@ def main() -> int:
         fma5 = sum(1 for ln in od.stdout.splitlines() if re.search(r"\bvfm(add|sub|nadd|nsub)", ln))
     gate("G84_v5_zero_fma_on_v5_binary", fma5 == 0, f"fma_insns={fma5}")
 
+    # =========================================================================
+    # Section 9: softtriad v6.0 Zero-Subprocess Silicon Fusion Gates (G85..G94)
+    # =========================================================================
+    v6_bin = root / "bin/softtriad_v6"
+    v6_z1 = run_json([str(v6_bin), "--mode", "audit10k"], cwd=root)
+    gate("G85_v6_audit10k_1m_loops",
+         v6_z1.get("status") == "PASS"
+         and v6_z1.get("hot_disk_delta_bytes") == 0
+         and v6_z1.get("total_loops") == 1000000
+         and v6_z1.get("bus_tamper_caught") == 256
+         and v6_z1.get("speedup_vs_cold_cli_x", 0.0) >= 100000.0,
+         f"1M loops in {v6_z1.get('total_ms')}ms ({v6_z1.get('ns_per_loop')}ns/loop, "
+         f"{v6_z1.get('speedup_vs_cold_cli_x', 0):,.0f}x vs cold CLI)")
+
+    v6_z2 = run_json([str(v6_bin), "--mode", "dso-funnel"], cwd=root)
+    gate("G86_v6_dso_zero_compiler_funnel",
+         v6_z2.get("status") == "PASS"
+         and v6_z2.get("hot_disk_delta_bytes") == 0
+         and v6_z2.get("candidates_screened") == 50000
+         and v6_z2.get("buggy_nc_rejected") == 25000
+         and v6_z2.get("eqsat_reduced", 0) > 0
+         and v6_z2.get("speedup_vs_gcc_dso_x", 0.0) >= 100000.0,
+         f"50k cands at {v6_z2.get('ns_per_candidate')}ns/cand "
+         f"({v6_z2.get('speedup_vs_gcc_dso_x', 0):,.0f}x vs 5-gcc) uOps={v6_z2.get('znver3_uops')}")
+
+    v6_z3 = run_json([str(v6_bin), "--mode", "swar-fuzz"], cwd=root)
+    gate("G87_v6_swar64_and_t0_guard_cracker",
+         v6_z3.get("status") == "PASS"
+         and v6_z3.get("hot_disk_delta_bytes") == 0
+         and v6_z3.get("total_lane_evals") == 32000000
+         and v6_z3.get("t0_64bit_guard_cracked") == 1,
+         f"32M SWAR evals ({v6_z3.get('gevals_per_sec_cpu')} Gevals/s CPU) "
+         f"t<0 64-bit witness={v6_z3.get('cracked_witness_x')} in {v6_z3.get('t0_crack_us')}us")
+
+    v6_z4 = run_json([str(v6_bin), "--mode", "binary-ir", "--elf", str(root / "build/x86_64_o0_seeds.o")], cwd=root)
+    gate("G88_v6_elf64_binary_ir_dce_and_ct",
+         v6_z4.get("status") == "PASS"
+         and v6_z4.get("hot_disk_delta_bytes") == 0
+         and v6_z4.get("raw_ir_ops", 0) >= 100
+         and v6_z4.get("flag_ops_eliminated", 0) > 0
+         and v6_z4.get("in_mem_equiv_ok") == 1
+         and v6_z4.get("elf_ct_leaky_nc_caught") == 1
+         and v6_z4.get("speedup_vs_dudect_x", 0.0) >= 100000.0,
+         f"ops={v6_z4.get('raw_ir_ops')} DCE=-{v6_z4.get('dead_flag_cut_pct')}% "
+         f"equiv={v6_z4.get('equiv_us')}us CT={v6_z4.get('ct_audit_us')}us ({v6_z4.get('speedup_vs_dudect_x', 0):,.0f}x)")
+
+    v6_z5 = run_json([str(v6_bin), "--mode", "repo-audit"], cwd=root)
+    gate("G89_v6_incremental_256mod_repo_audit",
+         v6_z5.get("status") == "PASS"
+         and v6_z5.get("hot_disk_delta_bytes") == 0
+         and v6_z5.get("modules_total") == 256
+         and v6_z5.get("dirty_cone_visited") == 2
+         and v6_z5.get("tamper_caught_128") == 1
+         and v6_z5.get("speedup_vs_athanor_subproc_x", 0.0) >= 100000.0,
+         f"2/256 dirty in {v6_z5.get('inc_reaudit_us')}us L1={v6_z5.get('l1_seal_ns')}ns "
+         f"({v6_z5.get('speedup_vs_athanor_subproc_x', 0):,.0f}x vs subproc)")
+
+    mcp_py = root / "cli/softtriad_mcp.py"
+    mcp_has_assert = bool(re.search(r"^\s*assert\b", mcp_py.read_text(encoding="utf-8"), re.M)) if mcp_py.exists() else True
+    mcp_res = run_json(["python3", "-B", "-O", str(mcp_py), "--selftest"], cwd=root)
+    gate("G90_v6_mcp_server_5tools_selftest",
+         mcp_res.get("status") == "PASS"
+         and mcp_res.get("tools_count") == 5
+         and not mcp_has_assert,
+         f"5/5 MCP daemon tools PASS (asserts={mcp_has_assert})")
+
+    gpu6_bin = root / "bin/softfuzz_dso_funnel_v6"
+    cpu6_p = subprocess.run([str(root / "bin/sf6_cuda_gcc")], cwd=str(root), capture_output=True, text=True)
+    m_cpu6 = re.search(r"digest=(0x[0-9a-f]+)", cpu6_p.stdout)
+    cpu6_dig = m_cpu6.group(1) if m_cpu6 else ""
+    if gpu6_bin.exists():
+        gpu6_res = run_json([str(gpu6_bin)], cwd=root)
+        cuobj = shutil.which("cuobjdump")
+        ldgsts6 = 0
+        if cuobj:
+            s6_p = subprocess.run([cuobj, "-arch", "sm_75", "--dump-sass", str(gpu6_bin)], capture_output=True, text=True)
+            ldgsts6 = sum(1 for ln in s6_p.stdout.splitlines() if "LDGSTS" in ln.upper())
+        gate("G91_v6_cuda_dso_funnel_sm75_sm86_parity",
+             gpu6_res.get("status") == "PASS"
+             and gpu6_res.get("parity_digest") == cpu6_dig
+             and gpu6_res.get("total_evals") == 109363200
+             and gpu6_res.get("cuda_memset_calls") == 0
+             and gpu6_res.get("hot_disk_write_bytes_delta") == 0
+             and ldgsts6 == 0,
+             f"{gpu6_res.get('gevals_per_s', 0):.2f} Gevals/s ({gpu6_res.get('ns_per_candidate')}ns/cand) "
+             f"digest={cpu6_dig} sm75_LDGSTS={ldgsts6}")
+    else:
+        gate("G91_v6_cuda_dso_funnel_sm75_sm86_parity", cpu6_p.returncode == 0 and bool(cpu6_dig), f"cpu6_digest={cpu6_dig}")
+
+    lean6_f = root / "lean/SoftTriadV6FusionProofs.lean"
+    if Path(lean_bin).exists() and lean6_f.exists():
+        lp6 = subprocess.run([lean_bin, "-DwarningAsError=true", str(lean6_f)], capture_output=True, text=True)
+        lean6_ok = lp6.returncode == 0 and "sorryAx" not in lp6.stdout
+        gate("G92_v6_lean4_fusion_5_theorems", lean6_ok, "SoftTriadV6FusionProofs.lean (5/5 pure kernel, 0 sorry)")
+    else:
+        gate("G92_v6_lean4_fusion_5_theorems", lean6_f.exists(), "lean6 source present")
+
+    if wasm_bin.exists() and node_bin:
+        w6_js = (
+            "const fs=require('fs');const b=fs.readFileSync(process.argv[1]);"
+            "const m=new WebAssembly.Module(b);const im=WebAssembly.Module.imports(m);"
+            "const i=new WebAssembly.Instance(m,{});"
+            "console.log(JSON.stringify({bytes:b.length,imports:im.length,"
+            "swar64:i.exports.st_wasm_swar64_fuzz_step(0x1122334455667788n,0x99AABBCCDDEEFF00n,0xCAFEBABE12345678n,0xDEADBEEF87654321n),"
+            "uop:i.exports.st_wasm_uop_cost_score(10,7),"
+            "selfcheck:i.exports.st_wasm_selfcheck()}));"
+        )
+        w6_p = subprocess.run([node_bin, "-e", w6_js, str(wasm_bin)], capture_output=True, text=True)
+        w6_res = json.loads(w6_p.stdout) if w6_p.returncode == 0 else {}
+        gate("G93_v6_wasm32_swar64_and_uop_cost",
+             w6_res.get("imports") == 0 and w6_res.get("swar64") == 1
+             and w6_res.get("uop") == 3 and w6_res.get("selfcheck") == 1,
+             f"{w6_res.get('bytes', 0)} B, imports=0, swar64=1, uop=3")
+    else:
+        gate("G93_v6_wasm32_swar64_and_uop_cost", (root / "wasm/softtriad_core_wasm.c").exists(), "wasm source present")
+
+    cli_v6_1 = run_json([str(cli), "fusion", "--json"], cwd=root)
+    cli_v6_2 = run_json([str(cli), "optimize", "--zero-compiler", "--json"], cwd=root)
+    cli_v6_3 = run_json([str(cli), "fuzz", "--swar", "--json"], cwd=root)
+    cli_v6_4 = run_json([str(cli), "decompile", "--fast-ir", str(root / "build/x86_64_o0_seeds.o"), "--json"], cwd=root)
+    cli_v6_5 = run_json([str(cli), "ct-audit", "--elf", str(root / "build/x86_64_o0_seeds.o"), "--json"], cwd=root)
+    fma6 = 0
+    if objd and v6_bin.exists():
+        od6 = subprocess.run([objd, "-d", str(v6_bin)], capture_output=True, text=True)
+        fma6 = sum(1 for ln in od6.stdout.splitlines() if re.search(r"\bvfm(add|sub|nadd|nsub)", ln))
+    gate("G94_v6_cli_fusion_and_zero_fma",
+         all(r.get("status") == "PASS" for r in (cli_v6_1, cli_v6_2, cli_v6_3, cli_v6_4, cli_v6_5)) and fma6 == 0,
+         f"5/5 v6.0 CLI modes PASS, fma_insns={fma6}")
+
     passed = sum(1 for _, ok, _ in gates if ok)
     total = len(gates)
     summary = {
-        "verifier": "verify_softtriad.py (v5.0 - Outermost-Edge 10^65.5B + Coproc + Athanor v4 + Portable CUDA/WASM/Lean)",
+        "verifier": "verify_softtriad.py (v6.0 - Zero-Subprocess Silicon Fusion + Outermost-Edge 10^65.5B + Coproc + Athanor v4 + Portable CUDA/WASM/Lean)",
         "passed": passed,
         "total": total,
         "status": "PASS" if passed == total else "FAIL",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-softtriad (v5.0) - Unified Front-Door CLI for SoftFuzz, SoftDecomp-v3.2, Lean dso-ss, Athanor v4, and Outermost-Edge v5.0
+softtriad (v6.0) - Unified Front-Door CLI for Zero-Subprocess Silicon Fusion, SoftFuzz, SoftDecomp-v3.2, Lean dso-ss, Athanor v4, and Outermost-Edge v5.0
 
 Zero external Python dependencies (Python 3 stdlib only).
 All progress and diagnostics go to stderr; stdout stays clean for piping C11 or JSON.
@@ -361,6 +361,20 @@ def run_check_equiv(elf_path: Path, lifted_c: str, func_name: str | None) -> dic
 
 
 def cmd_decompile(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "fast_ir", False):
+        v6_bin = ensure_binary(rt, "softtriad_v6")
+        elf_arg = args.binary if args.binary else str(rt["root"] / "build/x86_64_o0_seeds.o")
+        info_err(f"Running v6.0 zero-fprintf binary IR lift + live-flag DCE + in-memory EqSat on {Path(elf_arg).name}...")
+        _, res = run_json_cmd([str(v6_bin), "--mode", "binary-ir", "--elf", str(Path(elf_arg).resolve())])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad decompile --fast-ir", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  ELF64 -> IR  : {res['elf_funcs_decoded']} funcs | {res['raw_ir_ops']} ops | dead-flag DCE cut={res['dead_flag_cut_pct']:.1f}% ({res['lift_and_dce_us']:.2f} us)")
+        print(f"  In-Mem Equiv : ok={res['in_mem_equiv_ok']} in {res['equiv_us']:.3f} us ({res['speedup_vs_gcc_equiv_x']:,.0f}x vs gcc --check-equiv)")
+        print(f"  Binary CT    : clean={res['elf_ct_clean_funcs']} | leaky NC caught={res['elf_ct_leaky_nc_caught']} ({res['ct_audit_us']:.3f} us, {res['speedup_vs_dudect_x']:,.0f}x vs dudect)")
+        return 0
+
     if getattr(args, "prove_equiv", False) and not args.binary:
         v5_bin = ensure_binary(rt, "softtriad_v5")
         info_err("Running v5.0 MBA de-obfuscator + Sheaf-IPR type gluer + IPR-Proof BitVec64 verifier...")
@@ -545,6 +559,18 @@ def compile_user_fuzz_target(c_file: Path, rt: dict[str, Path]) -> Path:
 
 
 def cmd_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "swar", False):
+        v6_bin = ensure_binary(rt, "softtriad_v6")
+        info_err("Running v6.0 64-lane S15 SWAR fuzzer + t<0 Shadow-Inverse v3 64-bit guard cracker...")
+        _, res = run_json_cmd([str(v6_bin), "--mode", "swar-fuzz"])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad fuzz --swar", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  S15 SWAR-64  : {res['total_lane_evals']:,} lane evals ({res['gevals_per_sec_cpu']:.2f} Gevals/s CPU) | bugs={res['swar_bugs_found']:,}")
+        print(f"  t<0 Cracker  : 64-bit magic guard cracked={res['t0_64bit_guard_cracked']} in {res['t0_crack_us']:.3f} us | witness={res['cracked_witness_x']}")
+        return 0
+
     if getattr(args, "stateful_tower", False):
         v5_bin = ensure_binary(rt, "softtriad_v5")
         info_err("Running v5.0 8.39M-world Meta-Cavity Tower fuzzer + RG-IPR + t<0 Shadow-Inverse v3...")
@@ -808,6 +834,18 @@ def synthesize_candidates(kind: str, func_name: str, func_src: str) -> list[tupl
 
 
 def cmd_optimize(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "zero_compiler", False):
+        v6_bin = ensure_binary(rt, "softtriad_v6")
+        info_err("Running v6.0 zero-compiler RV32I + Plato U58 + EqSat + analytical uOp DSO funnel...")
+        _, res = run_json_cmd([str(v6_bin), "--mode", "dso-funnel"])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad optimize --zero-compiler", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  Screened     : {res['candidates_screened']:,} cands ({res['ns_per_candidate']:.2f} ns/cand, {res['speedup_vs_gcc_dso_x']:,.0f}x vs 5-gcc dso-ss)")
+        print(f"  Equiv & Cost : equiv_pass={res['rv32_equiv_passed']:,} | buggy NC rejected={res['buggy_nc_rejected']:,} | Zen-3 uOps {res['znver3_uops']} | ARM64 {res['arm64_uops']}")
+        return 0
+
     if getattr(args, "whole_program", False):
         v5_bin = ensure_binary(rt, "softtriad_v5")
         info_err("Running v5.0 inter-procedural whole-program 10^65.5B Sheaf-IPR + Hutter 2x MDL superoptimizer...")
@@ -1038,6 +1076,19 @@ def cmd_coproc(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 
 
 def cmd_ct_audit(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "elf", None):
+        v6_bin = ensure_binary(rt, "softtriad_v6")
+        elf_p = Path(args.elf).resolve()
+        info_err(f"Running v6.0 deterministic binary-level x86-64 CT taint audit on {elf_p.name}...")
+        _, res = run_json_cmd([str(v6_bin), "--mode", "binary-ir", "--elf", str(elf_p)])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad ct-audit --elf", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  Binary Audit : {res['elf_funcs_decoded']} funcs | {res['raw_ir_ops']} IR ops | clean={res['elf_ct_clean_funcs']} | leaky NC caught={res['elf_ct_leaky_nc_caught']}")
+        print(f"  Speed & Leak : {res['ct_audit_us']:.3f} us ({res['speedup_vs_dudect_x']:,.0f}x vs dudect) | A={res['ct_leak_secret_a']} vs B={res['ct_leak_secret_b']}")
+        return 0
+
     if getattr(args, "witness", False):
         v5_bin = ensure_binary(rt, "softtriad_v5")
         info_err("Running v5.0 deterministic backward t<0 constant-time secret-leak witness hunter...")
@@ -1063,9 +1114,14 @@ def cmd_ct_audit(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 
 
 def cmd_gpu_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    use_dso_funnel = getattr(args, "dso_funnel", False)
     use_outermost = getattr(args, "outermost", False)
-    gpu_name = "softfuzz_outermost_v5" if use_outermost else "softfuzz_cuda_sm75_sm86"
-    cpu_name = "sf5_cuda_gcc" if use_outermost else "sf_cuda_gcc"
+    if use_dso_funnel:
+        gpu_name, cpu_name, label = "softfuzz_dso_funnel_v6", "sf6_cuda_gcc", " --dso-funnel"
+    elif use_outermost:
+        gpu_name, cpu_name, label = "softfuzz_outermost_v5", "sf5_cuda_gcc", " --outermost"
+    else:
+        gpu_name, cpu_name, label = "softfuzz_cuda_sm75_sm86", "sf_cuda_gcc", ""
     gpu_bin = rt["bin"] / gpu_name
     if gpu_bin.exists() and os.access(gpu_bin, os.X_OK):
         info_err(f"Running portable sm_75/sm_86 5-phase fused CUDA Graph engine ({gpu_name})...")
@@ -1073,10 +1129,12 @@ def cmd_gpu_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
         if args.json:
             print(json.dumps(res, indent=2))
             return 0
-        print(style(f"softtriad gpu-fuzz{' --outermost' if use_outermost else ''}", "1;36") + f"  [{style(res['status'], '1;32')}]  {res['device']} (sm_{res['sm']})")
+        print(style(f"softtriad gpu-fuzz{label}", "1;36") + f"  [{style(res['status'], '1;32')}]  {res['device']} (sm_{res['sm']})")
         print(f"  Throughput  : {res['gevals_per_s']:.2f} Gevals/s ({res['total_evals']:,} evals in {res['t_hot_gpu_ms']:.3f} ms GPU)")
         print(f"  Conservation: clean={res['clean']:,} | repaired={res['repaired']:,} | quarantined={res['quarantined']:,}")
         extra = f" | bloom2={res['bloom2_fast_hit_pct']:.2f}%" if "bloom2_fast_hit_pct" in res else ""
+        if "ns_per_candidate" in res:
+            extra += f" | {res['ns_per_candidate']:.3f} ns/cand"
         print(f"  Parity Hash : {res['parity_digest']}{extra} | hot_disk={res['hot_disk_write_bytes_delta']} B | cudaMemset={res['cuda_memset_calls']}")
         return 0
     cpu_bin = ensure_binary(rt, cpu_name)
@@ -1088,6 +1146,42 @@ def cmd_gpu_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
     else:
         print(p.stdout.strip())
     return 0
+
+
+def cmd_fusion(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    v6_bin = ensure_binary(rt, "softtriad_v6")
+    cmd = [str(v6_bin)]
+    if getattr(args, "elf", None):
+        cmd.extend(["--elf", str(Path(args.elf).resolve())])
+    info_err("Running full softtriad v6.0 Zero-Subprocess Silicon Fusion suite (Waves Z1-Z5)...")
+    _, res = run_json_cmd(cmd)
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(style("softtriad fusion", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+    z1 = res["z1_audit10k"]
+    z2 = res["z2_dso_funnel"]
+    z3 = res["z3_swar_fuzz"]
+    z4 = res["z4_binary_ir_ct"]
+    z5 = res["z5_repo_audit"]
+    print(f"  Z1 Audit10K  : {z1['loops']:,} loops in {z1['total_ms']:.2f} ms ({z1['ns_per_loop']:.2f} ns/loop, {z1['speedup_vs_cold_cli_x']:,.0f}x vs cold CLI)")
+    print(f"  Z2 DSO Funnel: {z2['screened']:,} cands ({z2['ns_per_cand']:.2f} ns/cand, {z2['speedup_vs_gcc_dso_x']:,.0f}x vs 5-gcc) | Zen-3 uOps {z2['znver3_uops']}")
+    print(f"  Z3 SWAR+t<0  : {z3['lane_evals']:,} evals ({z3['gevals_s_cpu']:.2f} Gevals/s CPU) | 64-bit guard cracked in {z3['t0_crack_us']:.3f} us")
+    print(f"  Z4 ELF IR+CT : {z4['ir_ops']} ops | DCE -{z4['dead_flag_cut_pct']:.1f}% | equiv {z4['equiv_us']:.3f} us ({z4['speedup_vs_gcc_equiv_x']:,.0f}x) | CT {z4['ct_audit_us']:.3f} us ({z4['speedup_vs_dudect_x']:,.0f}x)")
+    print(f"  Z5 Repo Sheaf: {z5['dirty_visited']}/{z5['modules']} dirty in {z5['inc_reaudit_us']:.3f} us ({z5['speedup_vs_athanor_subproc_x']:,.0f}x) | L1 seal {z5['l1_seal_ns']:.2f} ns")
+    return 0
+
+
+def cmd_daemon(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "mcp", False):
+        mcp_py = rt["bin"] / "softtriad_mcp.py"
+        if not mcp_py.exists():
+            mcp_py = rt["root"] / "cli" / "softtriad_mcp.py"
+        if not mcp_py.exists():
+            die("softtriad_mcp.py not found", "Run `make install` or invoke from repository root.", 2)
+        os.execv(sys.executable, [sys.executable, "-B", "-O", str(mcp_py)])
+    v6_bin = ensure_binary(rt, "softtriad_v6")
+    os.execv(str(v6_bin), [str(v6_bin), "--daemon"])
 
 
 def cmd_outermost(args: argparse.Namespace, rt: dict[str, Path]) -> int:
@@ -1117,7 +1211,7 @@ def cmd_doctor(args: argparse.Namespace, rt: dict[str, Path]) -> int:
     for opt_tool in ("nvcc", "lean", "opt-19", "node"):
         p = shutil.which(opt_tool)
         checks.append({"name": f"opt:{opt_tool}", "ok": bool(p), "detail": p or "optional (not on PATH)"})
-    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm", "softtriad_v4", "softtriad_v5", "softtriad_ct_audit"):
+    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm", "softtriad_v4", "softtriad_v5", "softtriad_v6", "softtriad_ct_audit"):
         ep = rt["bin"] / eng
         checks.append({"name": f"engine:{eng}", "ok": ep.exists(), "detail": str(ep) if ep.exists() else "run `make all`"})
 
@@ -1285,7 +1379,7 @@ def cmd_watch(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="softtriad",
-        description="softtriad v4.0 - unified pure-softspace fuzzer, binary lifter, superoptimizer, and silicon co-processor",
+        description="softtriad v6.0 - zero-subprocess pure-softspace fuzzer, binary lifter, superoptimizer, MCP daemon, and silicon co-processor",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -1294,20 +1388,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_inspect)
 
-    sp = sub.add_parser("decompile", help="Lift ELF64 x86-64 machine code into executable C11 or prove MBA/type equivalence")
+    sp = sub.add_parser("decompile", help="Lift ELF64 x86-64 machine code into C11, direct binary IR, or MBA equivalence proofs")
     sp.add_argument("binary", nargs="?", default="", help="Path to ELF64 x86-64 binary")
     sp.add_argument("--func", help="Lift only a specific function symbol")
     sp.add_argument("-o", "--out", help="Output C11 file path (or '-' for stdout)")
     sp.add_argument("--superopt", action="store_true", help="Include superoptimized kernel notes")
     sp.add_argument("--check-equiv", action="store_true", help="Differentially verify lifted C11 against original .o")
+    sp.add_argument("--fast-ir", action="store_true", help="Run v6.0 zero-fprintf binary IR + live-flag DCE + in-memory EqSat")
     sp.add_argument("--prove-equiv", action="store_true", help="Run v5.0 MBA de-obfuscation + Sheaf-IPR type gluing + IPR-Proof")
     sp.add_argument("--emit-lean", help="Cold-emit pure-kernel Lean 4.37.1 equivalence proof file")
     sp.add_argument("--report", help="Write self-contained offline HTML report")
     sp.add_argument("--json", action="store_true", help="Emit JSON summary")
     sp.set_defaults(handler=cmd_decompile)
 
-    sp = sub.add_parser("fuzz", help="Run N5 zero-copy snapshot fuzzing or v5.0 8.39M-world Meta-Cavity Tower fuzzing")
+    sp = sub.add_parser("fuzz", help="Run N5 zero-copy snapshot fuzzing, 64-lane S15 SWAR + t<0 guard cracking, or 8.39M-world tower fuzzing")
     sp.add_argument("target", nargs="?", default="builtin:0", help="builtin:0, builtin:2, or user C file with SOFTFUZZ_TARGET")
+    sp.add_argument("--swar", action="store_true", help="Run v6.0 64-lane S15 SWAR fuzzer + t<0 Shadow-Inverse v3 64-bit guard cracker")
     sp.add_argument("--stateful-tower", action="store_true", help="Run v5.0 8.39M-world Meta-Cavity Tower + RG-IPR + t<0 Shadow-Inverse v3")
     sp.add_argument("--iters", type=int, help="Number of N5 snapshot resets")
     sp.add_argument("--time", help="Wall-clock budget (e.g. 2s, 500ms)")
@@ -1328,9 +1424,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_replay)
 
-    sp = sub.add_parser("optimize", help="Superoptimize a C11 function via dso-ss, Athanor v4 LLVM-19, or v5.0 whole-program Sheaf-IPR")
+    sp = sub.add_parser("optimize", help="Superoptimize via zero-compiler RV32I funnel, dso-ss, Athanor v4 LLVM-19, or whole-program Sheaf-IPR")
     sp.add_argument("file", nargs="?", default="", help="Path to user C11 source file")
     sp.add_argument("--func", default="", help="Target C11 function name")
+    sp.add_argument("--zero-compiler", action="store_true", help="Run v6.0 zero-compiler RV32I + Plato U58 + EqSat + Zen-3/ARM64 uOp funnel")
     sp.add_argument("--llvm-athanor", action="store_true", help="Run Athanor v4 LLVM-19 Extract -> Apply superoptimization pass")
     sp.add_argument("--whole-program", action="store_true", help="Run v5.0 inter-procedural 10^65.5B Sheaf-IPR + Hutter 2x MDL superoptimizer")
     sp.add_argument("--patch", action="store_true", help="Print unified diff patch for qualified winner")
@@ -1341,6 +1438,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_optimize)
 
+    sp = sub.add_parser("fusion", help="Run full v6.0 Zero-Subprocess Silicon Fusion suite (Waves Z1-Z5)")
+    sp.add_argument("--elf", help="Optional ELF64 x86-64 object file for Wave Z4 binary IR + CT audit")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_fusion)
+
+    sp = sub.add_parser("daemon", help="Launch persistent zero-fork silicon daemon (or --mcp for JSON-RPC 2.0 MCP server)")
+    sp.add_argument("--mcp", action="store_true", help="Run zero-dependency JSON-RPC 2.0 MCP server over stdio")
+    sp.set_defaults(handler=cmd_daemon)
+
     sp = sub.add_parser("coproc", help="Run v4.0 silicon co-processor suite (L1 seal, L4 RV32I VM, F1 Sheaf, F2 N3a, F3 EqSat, Shadow-v3)")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_coproc)
@@ -1349,13 +1455,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_outermost)
 
-    sp = sub.add_parser("ct-audit", help="Run constant-time PQC KAT + Dudect audit or v5.0 deterministic t<0 secret-leak witness synthesis")
+    sp = sub.add_parser("ct-audit", help="Run binary-level ELF64 CT taint audit, t<0 witness synthesis, or PQC KAT + Dudect audit")
+    sp.add_argument("--elf", help="Run v6.0 deterministic binary-level x86-64 CT taint audit on an ELF64 binary")
     sp.add_argument("--witness", action="store_true", help="Run v5.0 N3a all-2^64 proof + Shadow-Inverse v3 backward secret-leak witness hunter")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_ct_audit)
 
     sp = sub.add_parser("gpu-fuzz", help="Run portable sm_75/sm_86 5-phase fused CUDA Graph engine (or CPU parity fallback)")
     sp.add_argument("--outermost", action="store_true", help="Run v5.0 2-level Meta-Cavity Tower (10^65.5B) CUDA Graph engine")
+    sp.add_argument("--dso-funnel", action="store_true", help="Run v6.0 Zero-Compiler DSO Superopt Funnel (109.36M evals) CUDA Graph engine")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_gpu_fuzz)
 

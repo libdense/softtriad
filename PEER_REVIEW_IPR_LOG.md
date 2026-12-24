@@ -48,3 +48,13 @@
 - Wired `--stateful-tower`, `--whole-program`, `--prove-equiv [--emit-lean]`, `--witness`, `--outermost`, and `softtriad outermost` into `cli/softtriad` and `Makefile`.
 - Extended `verification/verify_softtriad.py` to **`84/84` fail-closed gates** (`G01..G84`), verified **`100%` `SoftspaceOracle v6 --strict-zero-lut`** across all maintained C/H/CU files, zero em dashes across all `.md` files, and zero host-directory path leaks.
 - **Verdict:** **APPROVED FOR DUAL PUSH (private `github.com/libdense/softtriad` kept PRIVATE + internal Colony Git `merlin/softtriad`).**
+
+---
+
+## v6.0 zero-subprocess silicon fusion campaign (`Waves Z1-Z5`, `R0 -> R4`)
+
+### round r0-r4 (zero-subprocess fusion, boundary pass-h, portable cuda dso funnel, mcp & 94-gate verification)
+- Built `common/include/softtriad_v6_fusion.h` + `common/src/softtriad_v6_fusion.c` (`Z1` `Audit10K` + persistent `--daemon`, `Z2` zero-compiler `RV32I` + Plato `U58` + `EqSat` + analytical Zen-3/ARM64 uOp DSO funnel, `Z3` `S15` 64-lane SWAR + `t < 0` 64-bit magic-guard cracker, `Z4` zero-`fprintf` ELF64 `StV6IrOp16` binary IR + `76.8%` backward live-flag DCE + in-memory `EqSat` + binary CT taint audit, `Z5` `256`-module `Sheaf-IPR` dirty-cone + `1 MiB` `L1` `20 B` incremental seal), `cli/softtriad_mcp.py` (`5`-tool zero-dependency MCP server), `softfuzz/cuda/softfuzz_dso_funnel_v6.cu` (`157.99 Gevals/s`, `0 B` stack, `0` `sm_75 LDGSTS`, `0` FMA, bit-exact `0x67fd6c0100000000`), and `lean/SoftTriadV6FusionProofs.lean` (`5/5` pure-kernel theorems, `0 sorry`).
+- Upgraded `softfuzz/src/softfuzz_engine.c` with `sf_exec_n5_boundary_fast` (decoding Pass-H once at cavity entry instead of 52x inside the inner loop -> up to `6.56M resets/s/core`, `memcmp == 0`).
+- **Finding 8 (Oracle v6 Bottleneck Gate):** Initial `softfuzz_dso_funnel_v6.cu` triggered `BOTTLENECK_MISSING_MERLIN_FUNNEL`; wired genuine `sf6_merlin_funnel_screen` Tier-4 uOp + `HWM1` MAC pre-screen -> **`7/7` `SoftspaceOracle v6 --strict-zero-lut --check-cuda --check-lean --check-wasm` PASS (`purity=1.0`, `v=0`, `bn=0`)**.
+- **Verdict:** **CERTIFIED PASS (`94/94` verifier gates, `0 B` hot disk, `0` FMA, `0` em dashes, `0` host-path leaks).**

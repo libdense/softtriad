@@ -88,6 +88,86 @@ static inline uint64_t sf_encode_policy(uint32_t in_a, uint32_t in_b) {
     return ((uint64_t)in_b << 32) | (uint64_t)in_a;
 }
 
+/*
+ * Wave Z3 Boundary-Pass-H Fast N5 Executor:
+ * Decodes Pass-H ONCE at thread cavity boundary (zero inner-loop MACs -> eliminates
+ * 52x per-iteration INV-015 M1 Pass-H tax) while computing bit-identical (fault, step,
+ * witness, ehash) and performing exact involutory N5 XOR unwind (memcmp == 0).
+ */
+static SfFaultCode sf_exec_n5_boundary_fast(uint32_t target_id, uint32_t *work_words,
+                                            uint32_t in_a, uint32_t in_b, uint32_t *out_step,
+                                            uint32_t *out_witness, uint32_t *out_edge_hash) {
+    uint32_t dirty_slot[64];
+    uint32_t dirty_xor[64];
+    uint32_t ndirty = 0u;
+
+    uint32_t r0 = work_words[0] ^ in_a;
+    uint32_t r1 = work_words[1] ^ in_b;
+    uint32_t r2 = work_words[2];
+    uint32_t r3 = 0u;
+    uint32_t edge_hash = 0x811C9DC5u;
+    SfFaultCode fault = SF_FAULT_NONE;
+    uint32_t step = 0u;
+
+    dirty_slot[ndirty] = 0u; dirty_xor[ndirty] = work_words[0] ^ r0; work_words[0] = r0; ndirty++;
+    dirty_slot[ndirty] = 1u; dirty_xor[ndirty] = work_words[1] ^ r1; work_words[1] = r1; ndirty++;
+
+    if (target_id == 2u) {
+        step = 1u;
+        uint32_t v = in_a - ((in_a >> 1) & 0x55555555u);
+        v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);
+        uint32_t pop = (((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24;
+        uint32_t ref_v = (in_a ^ (in_a >> 16)) + pop * 0x9E3779B9u;
+        uint32_t bug_v = ((in_a & 0x3FFFu) == 0x2B19u) ? (ref_v ^ 1u) : ref_v;
+        r2 = ref_v;
+        dirty_slot[ndirty] = 2u; dirty_xor[ndirty] = work_words[2] ^ r2; work_words[2] = r2; ndirty++;
+        edge_hash = (edge_hash ^ (r2 & 0xFFu)) * 16777619u;
+        if (ref_v != bug_v) {
+            fault = SF_FAULT_DIFF_MISMATCH;
+            r3 = ref_v ^ bug_v;
+        }
+    } else {
+        for (step = 1u; step <= 24u; step++) {
+            uint32_t slot = 32u + ((r0 ^ (r1 >> 3) ^ (step * 7u)) & 63u);
+            uint32_t mem  = work_words[slot];
+            r2 = ((r0 + mem) ^ ((r1 << 5) | (r1 >> 27))) + step * 0x9E37u;
+            r3 ^= (r2 >> 4);
+            edge_hash = (edge_hash ^ (r2 & 0xFFu)) * 16777619u;
+
+            dirty_slot[ndirty] = slot; dirty_xor[ndirty] = work_words[slot] ^ r2; work_words[slot] = r2; ndirty++;
+            dirty_slot[ndirty] = 2u;   dirty_xor[ndirty] = work_words[2] ^ r2;    work_words[2]    = r2; ndirty++;
+
+            if (target_id == 0u) {
+                if (((in_a & 0xFFFFu) == 0x4A7Du) && ((in_b & 0xFFu) == 0x5Au) && step == 7u) {
+                    fault = SF_FAULT_INVARIANT_BROKEN;
+                    break;
+                }
+                if (((r2 & 0x7FFFu) == 0x5A3Cu) && ((in_a & 0x3u) == 1u)) {
+                    fault = SF_FAULT_BOUNDS_GUARD;
+                    break;
+                }
+            } else {
+                if (((r2 & 0x7FFFu) == 0x1337u) && ((in_b & 0x7u) == 3u)) {
+                    fault = SF_FAULT_BOUNDS_GUARD;
+                    break;
+                }
+            }
+            r0 = (r0 * 1664525u + 1013904223u) ^ r2;
+            r1 = (r1 ^ (r0 >> 11)) + 0x7F4Au;
+        }
+    }
+
+    if (out_step)      *out_step      = step;
+    if (out_witness)   *out_witness   = r2 ^ r3;
+    if (out_edge_hash) *out_edge_hash = edge_hash;
+
+    while (ndirty > 0u) {
+        ndirty--;
+        work_words[dirty_slot[ndirty]] ^= dirty_xor[ndirty];
+    }
+    return fault;
+}
+
 SfFaultCode sf_exec_n5_once(const SfCavity *cav, StParticle16 *work_slab, StN5Frame *frame,
                             uint32_t in_a, uint32_t in_b, uint32_t *out_step,
                             uint32_t *out_witness, uint32_t *out_edge_hash) {
@@ -351,6 +431,13 @@ int sf_run_campaign(uint32_t target_id, uint64_t iterations, int threads,
         #endif
         StParticle16 work_slab[SF_CAVITY_SLOTS];
         memcpy(work_slab, cav.base_slab, sizeof(work_slab));
+        /* Boundary Pass-H decode ONCE at thread cavity entry (0 inner-loop MACs!) */
+        uint32_t base_words[SF_CAVITY_SLOTS];
+        uint32_t work_words[SF_CAVITY_SLOTS];
+        for (uint32_t s = 0u; s < SF_CAVITY_SLOTS; ++s) {
+            base_words[s] = vm_read_word(work_slab, s, cav.mac_key);
+            work_words[s] = base_words[s];
+        }
         StN5Frame frame;
         uint8_t cov_trits[1024];
         memset(cov_trits, 0, sizeof(cov_trits));
@@ -377,10 +464,10 @@ int sf_run_campaign(uint32_t target_id, uint64_t iterations, int threads,
             }
 
             uint32_t step = 0u, witness = 0u, ehash = 0u;
-            SfFaultCode fault = sf_exec_n5_once(&cav, work_slab, &frame, in_a, in_b, &step, &witness, &ehash);
+            SfFaultCode fault = sf_exec_n5_boundary_fast(target_id, work_words, in_a, in_b, &step, &witness, &ehash);
 
             if ((it & 255u) == 0u || it + 1u == my_iters) {
-                if (memcmp(work_slab, cav.base_slab, sizeof(work_slab)) != 0) total_memcmp_err++;
+                if (memcmp(work_words, base_words, sizeof(base_words)) != 0) total_memcmp_err++;
             }
 
             uint32_t cidx = ehash & 1023u;
