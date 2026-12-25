@@ -15,6 +15,7 @@
 #include "softspace_incremental_seal.h"
 #include "abstract_n3a_ipr.h"
 #include "sc_hwm1_opcode_bus.h"
+#include "st_golay_clones.h"
 #include "hyperfactored_ipr_v3_unified.h"
 
 uint32_t st_wasm_n3a_prove_aligned_safe(uint64_t xor_const_shifted4) {
@@ -79,6 +80,19 @@ uint32_t st_wasm_uop_cost_score(uint32_t base_ops, uint32_t dead_flags_elim) {
     return (dead_flags_elim <= base_ops) ? (base_ops - dead_flags_elim) : 0u;
 }
 
+uint32_t st_wasm_golay24_snap(uint32_t m12, uint32_t flip_mask) {
+    uint32_t cw = stg_golay24_encode(m12 & 0xFFFu);
+    uint32_t ew = 0u;
+    uint32_t snapped = stg_golay24_snap(cw ^ (flip_mask & 0xFFFFFFu), &ew);
+    return (snapped == cw && ew <= 3u) ? 1u : 0u;
+}
+
+uint32_t st_wasm_ribbon16_probe(uint64_t key) {
+    uint32_t blk; uint64_t lo, hi; uint8_t fp;
+    stg_ribbon_row(key, 0x52494235304BULL, &blk, &lo, &hi, &fp);
+    return (blk < STG_RIBBON_IFACES && (lo | hi) != 0ULL) ? 1u : 0u;
+}
+
 uint32_t st_wasm_selfcheck(void) {
     uint32_t ok = 1u;
     ok &= st_wasm_n3a_prove_aligned_safe(0x12345ULL);
@@ -89,5 +103,7 @@ uint32_t st_wasm_selfcheck(void) {
     ok &= st_wasm_swar64_fuzz_step(0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL,
                                    0xCAFEBABE12345678ULL, 0xDEADBEEF87654321ULL);
     ok &= (st_wasm_uop_cost_score(10u, 7u) == 3u) ? 1u : 0u;
+    ok &= st_wasm_golay24_snap(0xA5Au, (1u << 2u) | (1u << 9u) | (1u << 19u));
+    ok &= st_wasm_ribbon16_probe(0xDEADBEEF12345678ULL);
     return ok;
 }

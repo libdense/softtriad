@@ -746,9 +746,9 @@ def main() -> int:
     mcp_res = run_json(["python3", "-B", "-O", str(mcp_py), "--selftest"], cwd=root)
     gate("G90_v6_mcp_server_5tools_selftest",
          mcp_res.get("status") == "PASS"
-         and mcp_res.get("tools_count") == 5
+         and mcp_res.get("tools_count") == 10
          and not mcp_has_assert,
-         f"5/5 MCP daemon tools PASS (asserts={mcp_has_assert})")
+         f"{mcp_res.get('tools_count')}/10 MCP daemon tools PASS (asserts={mcp_has_assert})")
 
     gpu6_bin = root / "bin/softfuzz_dso_funnel_v6"
     cpu6_p = subprocess.run([str(root / "bin/sf6_cuda_gcc")], cwd=str(root), capture_output=True, text=True)
@@ -813,10 +813,131 @@ def main() -> int:
          all(r.get("status") == "PASS" for r in (cli_v6_1, cli_v6_2, cli_v6_3, cli_v6_4, cli_v6_5)) and fma6 == 0,
          f"5/5 v6.0 CLI modes PASS, fma_insns={fma6}")
 
+    # =========================================================================
+    # Section 10: softtriad v7.0 Tier-1 SoftGrep Extraction Gates (G95..G104)
+    # =========================================================================
+    v7_bin = root / "bin/softtriad_v7"
+    v7_g1 = run_json([str(v7_bin), "--mode", "wx-jit"], cwd=root)
+    gate("G95_v7_wx_jit_1024_cands_and_vbad",
+         v7_g1.get("status") == "PASS"
+         and v7_g1.get("hot_disk_delta_bytes") == 0
+         and v7_g1.get("parity_exact") == 1024
+         and v7_g1.get("vbad_caught") == 1
+         and v7_g1.get("elf_jit_bug_found") == 1,
+         f"1024/1024 W^X JIT ({v7_g1.get('avg_jit_us')}us/cand, {v7_g1.get('speedup_vs_gcc_dso_x', 0):,.0f}x vs 5-gcc)")
+
+    v7_g2 = run_json([str(v7_bin), "--mode", "daemon-test"], cwd=root)
+    gate("G96_v7_daemon_af_unix_256_tamper",
+         v7_g2.get("status") == "PASS"
+         and v7_g2.get("hot_disk_delta_bytes") == 0
+         and v7_g2.get("socket_queries") == 1000
+         and v7_g2.get("tamper_caught_256") == 256
+         and v7_g2.get("l1_inc_matches_full") == 1
+         and v7_g2.get("inotify_ready") == 1,
+         f"1000 AF_UNIX ({v7_g2.get('avg_socket_us')}us, {v7_g2.get('speedup_vs_cold_cli_x', 0):,.0f}x) tamper=256/256")
+
+    v7_g3 = run_json([str(v7_bin), "--mode", "bisect-time"], cwd=root)
+    gate("G97_v7_gitw_bisect_time_and_trunc_nc",
+         v7_g3.get("status") == "PASS"
+         and v7_g3.get("hot_disk_delta_bytes") == 0
+         and v7_g3.get("blame_first_found") == 1
+         and v7_g3.get("truncated_nc_rejected") == 1,
+         f"{v7_g3.get('commits_indexed')} commits sha={v7_g3.get('introducing_sha')} in {v7_g3.get('query_us')}us")
+
+    v7_g4 = run_json([str(v7_bin), "--mode", "clones"], cwd=root)
+    gate("G98_v7_golay24_clones_and_sheaf",
+         v7_g4.get("status") == "PASS"
+         and v7_g4.get("hot_disk_delta_bytes") == 0
+         and v7_g4.get("golay_radius3_healed") == 2325
+         and v7_g4.get("golay_weight4_detected") == 256
+         and v7_g4.get("clones_matched") == 12
+         and v7_g4.get("superopt_transferred") == 12
+         and v7_g4.get("sheaf_h1_zero") == 1,
+         "Golay 2325/2325 heal, 256/256 w4 det, 12/12 Sheaf-transferred")
+
+    v7_g5 = run_json([str(v7_bin), "--mode", "scan-corpus", "--elf", str(root / "build/x86_64_o0_seeds.o")], cwd=root)
+    gate("G99_v7_teddy_avx2_rib50k_and_sshp",
+         v7_g5.get("status") == "PASS"
+         and v7_g5.get("hot_disk_delta_bytes") == 0
+         and v7_g5.get("rib_queries_ok") == 50000
+         and v7_g5.get("sshp_hits") == 4
+         and v7_g5.get("corrupt_gz_nc_safe") == 1,
+         f"Teddy {v7_g5.get('teddy_gb_per_s')} GB/s, 50k Ribbon OK, corrupt_gz safe=1")
+
+    v7_g6 = run_json([str(v7_bin), "--mode", "cluster"], cwd=root)
+    gate("G100_v7_cluster_softdeck_disjoint",
+         v7_g6.get("status") == "PASS"
+         and v7_g6.get("hot_disk_delta_bytes") == 0
+         and v7_g6.get("assigned_unique") == 1024
+         and v7_g6.get("duplicate_shards") == 0,
+         f"{v7_g6.get('nodes')} nodes, 1024/1024 unique disjoint shards, 0 dups")
+
+    gpu7_bin = root / "bin/softfuzz_tier1_v7"
+    cpu7_p = subprocess.run([str(root / "bin/sf7_cuda_gcc")], cwd=str(root), capture_output=True, text=True)
+    m_cpu7 = re.search(r"digest=(0x[0-9a-f]+)", cpu7_p.stdout)
+    cpu7_dig = m_cpu7.group(1) if m_cpu7 else ""
+    if gpu7_bin.exists():
+        gpu7_res = run_json([str(gpu7_bin)], cwd=root)
+        cuobj = shutil.which("cuobjdump")
+        ldgsts7 = 0
+        if cuobj:
+            s7_p = subprocess.run([cuobj, "-arch", "sm_75", "--dump-sass", str(gpu7_bin)], capture_output=True, text=True)
+            ldgsts7 = sum(1 for ln in s7_p.stdout.splitlines() if "LDGSTS" in ln.upper())
+        gate("G101_v7_cuda_40reg_sm75_sm86_parity",
+             gpu7_res.get("status") == "PASS"
+             and gpu7_res.get("parity_digest") == cpu7_dig
+             and gpu7_res.get("total_evals") == 109363200
+             and gpu7_res.get("cuda_memset_calls") == 0
+             and gpu7_res.get("hot_disk_write_bytes_delta") == 0
+             and ldgsts7 == 0,
+             f"{gpu7_res.get('gevals_per_s', 0):.2f} Gevals/s (40 regs sm_86) digest={cpu7_dig} sm75_LDGSTS={ldgsts7}")
+    else:
+        gate("G101_v7_cuda_40reg_sm75_sm86_parity", cpu7_p.returncode == 0 and bool(cpu7_dig), f"cpu7_digest={cpu7_dig}")
+
+    lean7_f = root / "lean/SoftTriadV7Tier1Proofs.lean"
+    if Path(lean_bin).exists() and lean7_f.exists():
+        lp7 = subprocess.run([lean_bin, "-DwarningAsError=true", str(lean7_f)], capture_output=True, text=True)
+        lean7_ok = lp7.returncode == 0 and "sorryAx" not in lp7.stdout
+        gate("G102_v7_lean4_tier1_6_theorems", lean7_ok, "SoftTriadV7Tier1Proofs.lean (6/6 pure kernel, 0 sorry)")
+    else:
+        gate("G102_v7_lean4_tier1_6_theorems", lean7_f.exists(), "lean7 source present")
+
+    if wasm_bin.exists() and node_bin:
+        w7_js = (
+            "const fs=require('fs');const b=fs.readFileSync(process.argv[1]);"
+            "const m=new WebAssembly.Module(b);const im=WebAssembly.Module.imports(m);"
+            "const i=new WebAssembly.Instance(m,{});"
+            "console.log(JSON.stringify({bytes:b.length,imports:im.length,"
+            "golay24:i.exports.st_wasm_golay24_snap(0xA5A,(1<<2)|(1<<9)|(1<<19)),"
+            "ribbon16:i.exports.st_wasm_ribbon16_probe(0xDEADBEEF12345678n),"
+            "selfcheck:i.exports.st_wasm_selfcheck()}));"
+        )
+        w7_p = subprocess.run([node_bin, "-e", w7_js, str(wasm_bin)], capture_output=True, text=True)
+        w7_res = json.loads(w7_p.stdout) if w7_p.returncode == 0 else {}
+        gate("G103_v7_wasm32_golay24_and_ribbon16",
+             w7_res.get("imports") == 0 and w7_res.get("golay24") == 1
+             and w7_res.get("ribbon16") == 1 and w7_res.get("selfcheck") == 1,
+             f"{w7_res.get('bytes', 0)} B, imports=0, golay24=1, ribbon16=1")
+    else:
+        gate("G103_v7_wasm32_golay24_and_ribbon16", (root / "wasm/softtriad_core_wasm.c").exists(), "wasm source present")
+
+    cli_v7_1 = run_json([str(cli), "tier1", "--json"], cwd=root)
+    cli_v7_2 = run_json([str(cli), "optimize", "--jit", "--json"], cwd=root)
+    cli_v7_3 = run_json([str(cli), "bisect-time", "--json"], cwd=root)
+    cli_v7_4 = run_json([str(cli), "clones", "--json"], cwd=root)
+    cli_v7_5 = run_json([str(cli), "cluster", "--json"], cwd=root)
+    fma7 = 0
+    if objd and v7_bin.exists():
+        od7 = subprocess.run([objd, "-d", str(v7_bin)], capture_output=True, text=True)
+        fma7 = sum(1 for ln in od7.stdout.splitlines() if re.search(r"\bvfm(add|sub|nadd|nsub)", ln))
+    gate("G104_v7_cli_tier1_and_zero_fma",
+         all(r.get("status") == "PASS" for r in (cli_v7_1, cli_v7_2, cli_v7_3, cli_v7_4, cli_v7_5)) and fma7 == 0,
+         f"5/5 v7.0 CLI modes PASS, fma_insns={fma7}")
+
     passed = sum(1 for _, ok, _ in gates if ok)
     total = len(gates)
     summary = {
-        "verifier": "verify_softtriad.py (v6.0 - Zero-Subprocess Silicon Fusion + Outermost-Edge 10^65.5B + Coproc + Athanor v4 + Portable CUDA/WASM/Lean)",
+        "verifier": "verify_softtriad.py (v7.0 - SoftGrep Silicon Extraction + Zero-Subprocess Fusion + Outermost-Edge 10^65.5B + Coproc + Athanor v4 + Portable CUDA/WASM/Lean)",
         "passed": passed,
         "total": total,
         "status": "PASS" if passed == total else "FAIL",

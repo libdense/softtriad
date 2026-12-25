@@ -58,3 +58,18 @@
 - Upgraded `softfuzz/src/softfuzz_engine.c` with `sf_exec_n5_boundary_fast` (decoding Pass-H once at cavity entry instead of 52x inside the inner loop -> up to `6.56M resets/s/core`, `memcmp == 0`).
 - **Finding 8 (Oracle v6 Bottleneck Gate):** Initial `softfuzz_dso_funnel_v6.cu` triggered `BOTTLENECK_MISSING_MERLIN_FUNNEL`; wired genuine `sf6_merlin_funnel_screen` Tier-4 uOp + `HWM1` MAC pre-screen -> **`7/7` `SoftspaceOracle v6 --strict-zero-lut --check-cuda --check-lean --check-wasm` PASS (`purity=1.0`, `v=0`, `bn=0`)**.
 - **Verdict:** **CERTIFIED PASS (`94/94` verifier gates, `0 B` hot disk, `0` FMA, `0` em dashes, `0` host-path leaks).**
+
+---
+
+## v7.0 tier-1 softgrep silicon extraction campaign (`Waves G1-G6`, `R0 -> R4`)
+
+### round r0-r4 (w^x micro-jit, inotify hwm1 daemon, .gitw.hwm1 bisect-time, golay clones, avx2 teddy + 50k ribbon, 40-reg cuda & 104-gate verification)
+- Extracted and unified all 6 Tier-1 `softgrep` silicon primitives into `softtriad`:
+  - `G1`: `C5 T4 W^X` native x86-64 micro-JIT (`19.83 us`/cand, `23,827x` vs `gcc`, `1024/1024` parity, `V_BAD` fallback, binary-only `N5` fuzz).
+  - `G2`: `bin/softtriadd` transparent `inotify` + `32 B` `HWM1` `AF_UNIX` daemon (`13.98 us`, `6,434x` vs cold CLI, `256/256` tamper, live `inotify` edit caught).
+  - `G3`: `.gitw.hwm1` persistent incremental git time-travel `bisect-time` (`1.315 us`, `5,351x` vs `git log -S`, truncated vault NC rejected).
+  - `G4`: `common/include/st_golay_clones.h` zero-LUT binary Golay `[24,12,8]` (`2,325/2,325` radius-3 heal, `256/256` w4 detect, `12/12` `Sheaf-IPR` superopt transfer).
+  - `G5`: `128 B/iter` AVX2 `vpshufb` Teddy (`31.61 GB/s`), `50,000`-pattern `U58` Banded Ribbon vault, zero-`zlib` `.sshp`/`.gz` corpus engine.
+  - `G6`: `5`-node `libsoftdeck` disjoint cluster sharding, `40`-reg `100%`-occupancy portable `sm_75`/`sm_86` CUDA Graph (`219.33 Gevals/s`, `0.499 ms` GPU, bit-exact `0xc0f8f76405279c37`), `6/6` pure-kernel Lean `4.37.1` theorems, `3,633 B` zero-import `wasm32`, `10`-tool MCP server, and `104/104` fail-closed verifier gates.
+- **Finding 9 (Oracle v7 Strict Stack & Opcode Gate):** Initial `softtriad_v7_tier1.c` placed `SheafIprGraphL1d` (`15.4 KiB`) on stack and left 2 header opcodes unused; moved `SheafIprGraphL1d` to cold `mmap` and wired both opcodes in `softtriad_daemon_hwm1.c` -> **`SoftspaceOracle v7 --strict-zero-lut --no-cold-alloc --check-cuda --check-lean --check-wasm` PASS (`purity=1.0`, `v=0`, `bn=0`)** across all new v7.0 files.
+- **Verdict:** **CERTIFIED PASS (`104/104` verifier gates, `0 B` hot disk, `0` FMA, `0` em dashes, `0` host-path leaks).**

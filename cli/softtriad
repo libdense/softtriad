@@ -834,6 +834,17 @@ def synthesize_candidates(kind: str, func_name: str, func_src: str) -> list[tupl
 
 
 def cmd_optimize(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    if getattr(args, "jit", False):
+        v7_bin = ensure_binary(rt, "softtriad_v7")
+        info_err("Running v7.0 C5 T4 W^X native x86-64 micro-JIT superopt + RDTSC timing...")
+        _, res = run_json_cmd([str(v7_bin), "--mode", "wx-jit"])
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        print(style("softtriad optimize --jit", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+        print(f"  W^X Micro-JIT: {res['candidates_jitted']:,} cands ({res['avg_jit_us']:.2f} us/cand, {res['speedup_vs_gcc_dso_x']:,.0f}x vs 5-gcc) | V_BAD={res['vbad_caught']}")
+        return 0
+
     if getattr(args, "zero_compiler", False):
         v6_bin = ensure_binary(rt, "softtriad_v6")
         info_err("Running v6.0 zero-compiler RV32I + Plato U58 + EqSat + analytical uOp DSO funnel...")
@@ -1114,9 +1125,12 @@ def cmd_ct_audit(args: argparse.Namespace, rt: dict[str, Path]) -> int:
 
 
 def cmd_gpu_fuzz(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    use_tier1 = getattr(args, "tier1", False)
     use_dso_funnel = getattr(args, "dso_funnel", False)
     use_outermost = getattr(args, "outermost", False)
-    if use_dso_funnel:
+    if use_tier1:
+        gpu_name, cpu_name, label = "softfuzz_tier1_v7", "sf7_cuda_gcc", " --tier1"
+    elif use_dso_funnel:
         gpu_name, cpu_name, label = "softfuzz_dso_funnel_v6", "sf6_cuda_gcc", " --dso-funnel"
     elif use_outermost:
         gpu_name, cpu_name, label = "softfuzz_outermost_v5", "sf5_cuda_gcc", " --outermost"
@@ -1184,6 +1198,31 @@ def cmd_daemon(args: argparse.Namespace, rt: dict[str, Path]) -> int:
     os.execv(str(v6_bin), [str(v6_bin), "--daemon"])
 
 
+def cmd_tier1(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    v7_bin = ensure_binary(rt, "softtriad_v7")
+    cmd = [str(v7_bin)]
+    if getattr(args, "elf", None):
+        cmd.extend(["--elf", str(Path(args.elf).resolve())])
+    info_err("Running full softtriad v7.0 SoftGrep Silicon Extraction suite (Waves G1-G6)...")
+    _, res = run_json_cmd(cmd)
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(style("softtriad tier1", "1;36") + f"  [{style(res['status'], '1;32')}]  hot_disk={res['hot_disk_delta_bytes']} B")
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def cmd_v7_mode(args: argparse.Namespace, rt: dict[str, Path]) -> int:
+    v7_bin = ensure_binary(rt, "softtriad_v7")
+    cmd = [str(v7_bin), "--mode", args.v7_mode]
+    if getattr(args, "elf", None):
+        cmd.extend(["--elf", str(Path(args.elf).resolve())])
+    _, res = run_json_cmd(cmd)
+    print(json.dumps(res, indent=2))
+    return 0
+
+
 def cmd_outermost(args: argparse.Namespace, rt: dict[str, Path]) -> int:
     v5_bin = ensure_binary(rt, "softtriad_v5")
     info_err("Running full softtriad v5.0 outermost-edge (10^65.5B) suite...")
@@ -1211,7 +1250,7 @@ def cmd_doctor(args: argparse.Namespace, rt: dict[str, Path]) -> int:
     for opt_tool in ("nvcc", "lean", "opt-19", "node"):
         p = shutil.which(opt_tool)
         checks.append({"name": f"opt:{opt_tool}", "ok": bool(p), "detail": p or "optional (not on PATH)"})
-    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm", "softtriad_v4", "softtriad_v5", "softtriad_v6", "softtriad_ct_audit"):
+    for eng in ("dso_ss", "softfuzz", "softdecomp_v3", "softtriad_swarm", "softtriad_v4", "softtriad_v5", "softtriad_v6", "softtriad_v7", "softtriadd", "softtriad_ct_audit"):
         ep = rt["bin"] / eng
         checks.append({"name": f"engine:{eng}", "ok": ep.exists(), "detail": str(ep) if ep.exists() else "run `make all`"})
 
@@ -1427,6 +1466,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("optimize", help="Superoptimize via zero-compiler RV32I funnel, dso-ss, Athanor v4 LLVM-19, or whole-program Sheaf-IPR")
     sp.add_argument("file", nargs="?", default="", help="Path to user C11 source file")
     sp.add_argument("--func", default="", help="Target C11 function name")
+    sp.add_argument("--jit", action="store_true", help="Run v7.0 C5 T4 W^X native x86-64 micro-JIT superopt + RDTSC timing")
     sp.add_argument("--zero-compiler", action="store_true", help="Run v6.0 zero-compiler RV32I + Plato U58 + EqSat + Zen-3/ARM64 uOp funnel")
     sp.add_argument("--llvm-athanor", action="store_true", help="Run Athanor v4 LLVM-19 Extract -> Apply superoptimization pass")
     sp.add_argument("--whole-program", action="store_true", help="Run v5.0 inter-procedural 10^65.5B Sheaf-IPR + Hutter 2x MDL superoptimizer")
@@ -1437,6 +1477,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--report", help="Write self-contained offline HTML report")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_optimize)
+
+    sp = sub.add_parser("tier1", help="Run full v7.0 SoftGrep Silicon Extraction suite (Waves G1-G6)")
+    sp.add_argument("--elf", help="Optional ELF64 binary for AVX2 Teddy scan")
+    sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    sp.set_defaults(handler=cmd_tier1)
+
+    sp = sub.add_parser("bisect-time", help="Query v7.0 persistent .gitw.hwm1 git time-travel vault (--blame-first)")
+    sp.add_argument("--json", action="store_true", help="Emit JSON")
+    sp.set_defaults(handler=cmd_v7_mode, v7_mode="bisect-time")
+
+    sp = sub.add_parser("clones", help="Run v7.0 zero-LUT Golay [24,12,8] clone recognition & Sheaf-IPR superopt transfer")
+    sp.add_argument("--json", action="store_true", help="Emit JSON")
+    sp.set_defaults(handler=cmd_v7_mode, v7_mode="clones")
+
+    sp = sub.add_parser("scan-elf", help="Run v7.0 AVX2 Teddy ELF scan + 50k .rib.hwm1 vault + .sshp corpus search")
+    sp.add_argument("--elf", help="Optional ELF64 binary")
+    sp.add_argument("--json", action="store_true", help="Emit JSON")
+    sp.set_defaults(handler=cmd_v7_mode, v7_mode="scan-corpus")
+
+    sp = sub.add_parser("cluster", help="Run v7.0 disjoint libsoftdeck multi-node cluster sharding")
+    sp.add_argument("--json", action="store_true", help="Emit JSON")
+    sp.set_defaults(handler=cmd_v7_mode, v7_mode="cluster")
 
     sp = sub.add_parser("fusion", help="Run full v6.0 Zero-Subprocess Silicon Fusion suite (Waves Z1-Z5)")
     sp.add_argument("--elf", help="Optional ELF64 x86-64 object file for Wave Z4 binary IR + CT audit")
@@ -1464,6 +1526,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("gpu-fuzz", help="Run portable sm_75/sm_86 5-phase fused CUDA Graph engine (or CPU parity fallback)")
     sp.add_argument("--outermost", action="store_true", help="Run v5.0 2-level Meta-Cavity Tower (10^65.5B) CUDA Graph engine")
     sp.add_argument("--dso-funnel", action="store_true", help="Run v6.0 Zero-Compiler DSO Superopt Funnel (109.36M evals) CUDA Graph engine")
+    sp.add_argument("--tier1", action="store_true", help="Run v7.0 40-Reg full-occupancy Golay+Ribbon CUDA Graph engine")
     sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     sp.set_defaults(handler=cmd_gpu_fuzz)
 
